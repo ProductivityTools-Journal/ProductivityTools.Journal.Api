@@ -9,7 +9,7 @@ using System.Text;
 
 namespace ProductivityTools.Meetings.Services
 {
-    class PageService : IPageService
+    public class PageService : IPageService
     {
         IMeetingQueries MeetingQueries;
         IJournalCommands MeetingCommand;
@@ -79,7 +79,12 @@ namespace ProductivityTools.Meetings.Services
 
         public void DeletePage(string email, int meetingId)
         {
-            var meeting = this.MeetingQueries.GetPage(email,meetingId);
+            var meeting = this.MeetingQueries.GetPage(email, meetingId);
+            if (meeting == null)
+            {
+                return;
+            }
+
             this.MeetingCommand.Delete(meeting);
         }
 

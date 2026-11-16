@@ -179,10 +179,12 @@ namespace ProductivityTools.Meetings.WebApi.Controllers
         }
 
         [HttpPost]
+        [Authorize]
         [Route(Consts.DeletePageName)]
-        public void Delete(PageId page)
+        public IActionResult Delete(PageId page)
         {
             MeetingService.DeletePage(UserEmail, page.Id);
+            return Ok();
         }
 
         [HttpPost]

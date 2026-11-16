@@ -75,8 +75,15 @@ namespace ProducvitityTools.Meetings.Commands
 
         void IJournalCommands.Delete(Page meeting)
         {
-            MeetingContext.Pages.Remove(meeting);
-            MeetingContext.SaveChanges();
+            if (meeting?.PageId == null)
+            {
+                return;
+            }
+
+            var pageId = meeting.PageId.Value;
+            MeetingContext.Pages
+                .Where(x => x.PageId == pageId)
+                .ExecuteDelete();
         }
 
         int IJournalCommands.Delete(IEnumerable<int> treeIds)

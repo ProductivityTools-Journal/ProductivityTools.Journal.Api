@@ -174,6 +174,55 @@ namespace ProductivityTools.Meetings.WebApi.Tests
             Assert.AreEqual(1, treeService.GetTree("test@example.com", includeArchived: false).Nodes.Count);
         }
 
+        [TestMethod]
+        public void DeletePage_IsIdempotent_WhenPageDoesNotExist()
+        {
+            var fakeQueries = new FakeMeetingQueries();
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, null!, Mapper);
+
+            pageService.DeletePage("test@example.com", 10);
+            Assert.AreEqual(1, fakeCommands.DeleteCalls);
+            Assert.AreEqual(0, fakeQueries.Pages.Count);
+
+            // Second delete for the already-deleted page should succeed idempotently without calling Delete(null)
+            pageService.DeletePage("test@example.com", 10);
+            Assert.AreEqual(1, fakeCommands.DeleteCalls);
+        }
+
+        private class FakeMeetingQueries : IMeetingQueries
+        {
+            public System.Collections.Generic.List<Database.Objects.Page> Pages { get; } = new()
+            {
+                new Database.Objects.Page { PageId = 10, JournalId = 2, Subject = "Test Page", Deleted = false }
+            };
+
+            public System.Collections.Generic.List<Database.Objects.Page> GetPages() => Pages;
+            public System.Collections.Generic.List<Database.Objects.Page> GetPages(string email, System.Collections.Generic.List<int> treeNodeIds) => Pages;
+            public System.Collections.Generic.List<Database.Objects.Page> GetPagesForVerifiedJournals(System.Collections.Generic.List<int> treeNodeIds, bool fullSync = false) => Pages;
+            public Database.Objects.Page GetPage(string email, int id) => Pages.SingleOrDefault(x => x.PageId == id)!;
+            public Database.Objects.Page GetPageByPublicHash(string publicHash) => null!;
+            public System.Collections.Generic.List<Database.Objects.Page> GetPagesByJournalIds(System.Collections.Generic.List<int> journalIds) => new();
+            public System.Collections.Generic.List<Database.Objects.Page> GetPagesWithoutPlainText(int count = 1000) => new();
+            public string GetServerName() => string.Empty;
+        }
+
+        private class FakeJournalCommands : IJournalCommands
+        {
+            private readonly System.Collections.Generic.List<Database.Objects.Page> _pages;
+            public int DeleteCalls { get; private set; }
+            public FakeJournalCommands(System.Collections.Generic.List<Database.Objects.Page> pages) => _pages = pages;
+            public Database.Objects.Page Save(Database.Objects.Page meeting) => throw new NotImplementedException();
+            public void Update(Database.Objects.Page meeting) => throw new NotImplementedException();
+            public void Delete(Database.Objects.Page meeting)
+            {
+                Assert.IsNotNull(meeting);
+                DeleteCalls++;
+                _pages.RemoveAll(x => x.PageId == meeting.PageId);
+            }
+            public int Delete(System.Collections.Generic.IEnumerable<int> treeIds) => throw new NotImplementedException();
+        }
+
         private class FakeTreeQueries : ITreeQueries
         {
             public System.Collections.Generic.List<Database.Objects.Journal> Journals { get; } = new()
