@@ -1,15 +1,20 @@
 using AutoMapper;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using ProductivityTools.Journal.WebApi;
 using ProductivityTools.Meetings.CoreObjects;
 using ProductivityTools.Meetings.Services;
 using ProductivityTools.Meetings.WebApi.Controllers;
 using ProducvitityTools.Meetings.Commands;
 using ProducvitityTools.Meetings.Queries;
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 
 namespace ProductivityTools.Meetings.WebApi.Tests
 {
@@ -46,7 +51,9 @@ namespace ProductivityTools.Meetings.WebApi.Tests
                 services.ConfigureServicesTreeService();
                 services.ConfigureServicesQueries();
                 services.ConfigureServicesCommands();
-                services.AddAutoMapper(AppDomain.CurrentDomain.GetAssemblies());
+                services.AddAutoMapper(
+                    typeof(ProductivityTools.Meetings.WebApi.AutoMapper.PageProfile).Assembly,
+                    typeof(ProductivityTools.Meetings.Services.AutoMapper.TreeProfile).Assembly);
                 return services.BuildServiceProvider();
             }
         }
@@ -190,6 +197,227 @@ namespace ProductivityTools.Meetings.WebApi.Tests
             Assert.AreEqual(1, fakeCommands.DeleteCalls);
         }
 
+        [TestMethod]
+        public void SavePage_Succeeds_WhenUserOwnsJournal()
+        {
+            var fakeQueries = new FakeMeetingQueries();
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2 });
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, fakeTreeQueries, Mapper);
+
+            var saved = pageService.SavePage("owner@example.com", new CoreObjects.Page
+            {
+                JournalId = 2,
+                Subject = "New Note",
+                Content = "[]"
+            });
+
+            Assert.IsNotNull(saved.PageId);
+            Assert.AreEqual(1, fakeCommands.SaveCalls);
+            CollectionAssert.AreEquivalent(new[] { 2 }, fakeTreeQueries.LastVerifiedTreeIds);
+        }
+
+        [TestMethod]
+        public void SavePage_ThrowsUnauthorized_WhenUserDoesNotOwnJournal()
+        {
+            var fakeQueries = new FakeMeetingQueries();
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2 });
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, fakeTreeQueries, Mapper);
+
+            Assert.ThrowsException<UnauthorizedAccessException>(() =>
+                pageService.SavePage("owner@example.com", new CoreObjects.Page
+                {
+                    JournalId = 99,
+                    Subject = "Unauthorized Note",
+                    Content = "[]"
+                }));
+            Assert.AreEqual(0, fakeCommands.SaveCalls);
+        }
+
+        [TestMethod]
+        public void SavePage_ThrowsArgumentException_WhenJournalIdMissingOrInvalid()
+        {
+            var fakeQueries = new FakeMeetingQueries();
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2 });
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, fakeTreeQueries, Mapper);
+
+            Assert.ThrowsException<ArgumentException>(() =>
+                pageService.SavePage("owner@example.com", new CoreObjects.Page { JournalId = null, Subject = "No Journal" }));
+            Assert.ThrowsException<ArgumentException>(() =>
+                pageService.SavePage("owner@example.com", new CoreObjects.Page { JournalId = 0, Subject = "Zero Journal" }));
+            Assert.AreEqual(0, fakeCommands.SaveCalls);
+        }
+
+        [TestMethod]
+        public void SavePage_WithExistingPageId_ThrowsUnauthorized_WhenExistingPageJournalNotOwned()
+        {
+            var fakeQueries = new FakeMeetingQueries();
+            fakeQueries.Pages.Add(new Database.Objects.Page { PageId = 20, JournalId = 99, Subject = "Victim Page", Deleted = false });
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2 });
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, fakeTreeQueries, Mapper);
+
+            Assert.ThrowsException<UnauthorizedAccessException>(() =>
+                pageService.SavePage("attacker@example.com", new CoreObjects.Page
+                {
+                    PageId = 20,
+                    JournalId = 2, // attacker owns 2, but existing page belongs to 99
+                    Subject = "Hijacked"
+                }));
+            Assert.AreEqual(0, fakeCommands.SaveCalls);
+            CollectionAssert.AreEquivalent(new[] { 99, 2 }, fakeTreeQueries.LastVerifiedTreeIds);
+        }
+
+        [TestMethod]
+        public void UpdatePage_Succeeds_WhenUserOwnsExistingAndTargetJournal()
+        {
+            var fakeQueries = new FakeMeetingQueries();
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2, 3 });
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, fakeTreeQueries, Mapper);
+
+            // Same journal update
+            pageService.UpdatePage("owner@example.com", new CoreObjects.Page
+            {
+                PageId = 10,
+                JournalId = 2,
+                Subject = "Updated Subject"
+            });
+            Assert.AreEqual(1, fakeCommands.UpdateCalls);
+            CollectionAssert.AreEquivalent(new[] { 2 }, fakeTreeQueries.LastVerifiedTreeIds);
+
+            // Cross-folder move between two owned journals
+            pageService.UpdatePage("owner@example.com", new CoreObjects.Page
+            {
+                PageId = 10,
+                JournalId = 3,
+                Subject = "Moved Subject"
+            });
+            Assert.AreEqual(2, fakeCommands.UpdateCalls);
+            CollectionAssert.AreEquivalent(new[] { 2, 3 }, fakeTreeQueries.LastVerifiedTreeIds);
+        }
+
+        [TestMethod]
+        public void UpdatePage_ThrowsUnauthorized_WhenCallerSuppliesOwnedJournalIdForUnownedExistingPage()
+        {
+            var fakeQueries = new FakeMeetingQueries();
+            fakeQueries.Pages.Add(new Database.Objects.Page { PageId = 20, JournalId = 99, Subject = "Victim Page", Deleted = false });
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2 });
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, fakeTreeQueries, Mapper);
+
+            Assert.ThrowsException<UnauthorizedAccessException>(() =>
+                pageService.UpdatePage("attacker@example.com", new CoreObjects.Page
+                {
+                    PageId = 20,
+                    JournalId = 2, // attacker owns 2, NOT existing page's journal 99
+                    Subject = "Hijacked"
+                }));
+            Assert.AreEqual(0, fakeCommands.UpdateCalls);
+            CollectionAssert.AreEquivalent(new[] { 99, 2 }, fakeTreeQueries.LastVerifiedTreeIds);
+        }
+
+        [TestMethod]
+        public void UpdatePage_ThrowsUnauthorized_WhenMovingOwnedPageToUnownedJournal()
+        {
+            var fakeQueries = new FakeMeetingQueries();
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2 });
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, fakeTreeQueries, Mapper);
+
+            Assert.ThrowsException<UnauthorizedAccessException>(() =>
+                pageService.UpdatePage("owner@example.com", new CoreObjects.Page
+                {
+                    PageId = 10,
+                    JournalId = 99,
+                    Subject = "Moved to unowned"
+                }));
+            Assert.AreEqual(0, fakeCommands.UpdateCalls);
+            CollectionAssert.AreEquivalent(new[] { 2, 99 }, fakeTreeQueries.LastVerifiedTreeIds);
+        }
+
+        [TestMethod]
+        public void UpdatePage_ThrowsKeyNotFound_WhenPageDoesNotExistOrIsDeleted()
+        {
+            var fakeQueries = new FakeMeetingQueries();
+            fakeQueries.Pages.Add(new Database.Objects.Page { PageId = 30, JournalId = 2, Subject = "Deleted Page", Deleted = true });
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2 });
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, fakeTreeQueries, Mapper);
+
+            Assert.ThrowsException<KeyNotFoundException>(() =>
+                pageService.UpdatePage("owner@example.com", new CoreObjects.Page { PageId = 999, JournalId = 2 }));
+            Assert.ThrowsException<KeyNotFoundException>(() =>
+                pageService.UpdatePage("owner@example.com", new CoreObjects.Page { PageId = 30, JournalId = 2 }));
+            Assert.AreEqual(0, fakeCommands.UpdateCalls);
+        }
+
+        [TestMethod]
+        public void UpdatePage_ThrowsArgumentException_WhenPageIdOrJournalIdInvalid()
+        {
+            var fakeQueries = new FakeMeetingQueries();
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2 });
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, fakeTreeQueries, Mapper);
+
+            Assert.ThrowsException<ArgumentException>(() =>
+                pageService.UpdatePage("owner@example.com", new CoreObjects.Page { PageId = null, JournalId = 2 }));
+            Assert.ThrowsException<ArgumentException>(() =>
+                pageService.UpdatePage("owner@example.com", new CoreObjects.Page { PageId = 10, JournalId = null }));
+            Assert.AreEqual(0, fakeCommands.UpdateCalls);
+        }
+
+        [TestMethod]
+        public void PageController_SaveAndUpdate_HaveAuthAttributes_AndReturnExpectedStatusCodes()
+        {
+            var saveMethod = typeof(PageController).GetMethod(nameof(PageController.Save))!;
+            var updateMethod = typeof(PageController).GetMethod(nameof(PageController.Update))!;
+
+            Assert.IsTrue(saveMethod.GetCustomAttributes(typeof(AuthorizeAttribute), true).Any());
+            Assert.IsTrue(saveMethod.GetCustomAttributes(typeof(AuthenticatedUsersAttribute), true).Any());
+            Assert.IsTrue(updateMethod.GetCustomAttributes(typeof(AuthorizeAttribute), true).Any());
+            Assert.IsTrue(updateMethod.GetCustomAttributes(typeof(AuthenticatedUsersAttribute), true).Any());
+
+            var fakeQueries = new FakeMeetingQueries();
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2 });
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, fakeTreeQueries, Mapper);
+
+            var controller = new PageController(fakeQueries, fakeCommands, pageService, null!, Mapper, null!, null!);
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress", "owner@example.com")
+                    }, "TestAuth"))
+                }
+            };
+
+            var okSave = controller.Save(new CoreObjects.Page { JournalId = 2, Subject = "Created" });
+            Assert.IsInstanceOfType(okSave.Result, typeof(OkObjectResult));
+
+            var forbiddenSave = controller.Save(new CoreObjects.Page { JournalId = 99, Subject = "Denied" });
+            Assert.IsInstanceOfType(forbiddenSave.Result, typeof(StatusCodeResult));
+            Assert.AreEqual(StatusCodes.Status403Forbidden, ((StatusCodeResult)forbiddenSave.Result!).StatusCode);
+
+            var badRequestSave = controller.Save(new CoreObjects.Page { JournalId = null, Subject = "Invalid" });
+            Assert.IsInstanceOfType(badRequestSave.Result, typeof(BadRequestObjectResult));
+
+            var okUpdate = controller.Update(new CoreObjects.Page { PageId = 10, JournalId = 2, Subject = "Updated" });
+            Assert.IsInstanceOfType(okUpdate, typeof(OkResult));
+
+            var forbiddenUpdate = controller.Update(new CoreObjects.Page { PageId = 10, JournalId = 99, Subject = "Denied Move" });
+            Assert.IsInstanceOfType(forbiddenUpdate, typeof(StatusCodeResult));
+            Assert.AreEqual(StatusCodes.Status403Forbidden, ((StatusCodeResult)forbiddenUpdate).StatusCode);
+
+            var notFoundUpdate = controller.Update(new CoreObjects.Page { PageId = 999, JournalId = 2, Subject = "Missing" });
+            Assert.IsInstanceOfType(notFoundUpdate, typeof(NotFoundResult));
+        }
+
         private class FakeMeetingQueries : IMeetingQueries
         {
             public System.Collections.Generic.List<Database.Objects.Page> Pages { get; } = new()
@@ -201,6 +429,7 @@ namespace ProductivityTools.Meetings.WebApi.Tests
             public System.Collections.Generic.List<Database.Objects.Page> GetPages(string email, System.Collections.Generic.List<int> treeNodeIds) => Pages;
             public System.Collections.Generic.List<Database.Objects.Page> GetPagesForVerifiedJournals(System.Collections.Generic.List<int> treeNodeIds, bool fullSync = false) => Pages;
             public Database.Objects.Page GetPage(string email, int id) => Pages.SingleOrDefault(x => x.PageId == id)!;
+            public Database.Objects.Page GetPageById(int id) => Pages.SingleOrDefault(x => x.PageId == id)!;
             public Database.Objects.Page GetPageByPublicHash(string publicHash) => null!;
             public System.Collections.Generic.List<Database.Objects.Page> GetPagesByJournalIds(System.Collections.Generic.List<int> journalIds) => new();
             public System.Collections.Generic.List<Database.Objects.Page> GetPagesWithoutPlainText(int count = 1000) => new();
@@ -210,10 +439,32 @@ namespace ProductivityTools.Meetings.WebApi.Tests
         private class FakeJournalCommands : IJournalCommands
         {
             private readonly System.Collections.Generic.List<Database.Objects.Page> _pages;
+            private int _nextId = 100;
+            public int SaveCalls { get; private set; }
+            public int UpdateCalls { get; private set; }
             public int DeleteCalls { get; private set; }
             public FakeJournalCommands(System.Collections.Generic.List<Database.Objects.Page> pages) => _pages = pages;
-            public Database.Objects.Page Save(Database.Objects.Page meeting) => throw new NotImplementedException();
-            public void Update(Database.Objects.Page meeting) => throw new NotImplementedException();
+            public Database.Objects.Page Save(Database.Objects.Page meeting)
+            {
+                SaveCalls++;
+                if (meeting.PageId == null)
+                {
+                    meeting.PageId = _nextId++;
+                    _pages.Add(meeting);
+                }
+                else
+                {
+                    var idx = _pages.FindIndex(x => x.PageId == meeting.PageId);
+                    if (idx >= 0) _pages[idx] = meeting;
+                }
+                return meeting;
+            }
+            public void Update(Database.Objects.Page meeting)
+            {
+                UpdateCalls++;
+                var idx = _pages.FindIndex(x => x.PageId == meeting.PageId);
+                if (idx >= 0) _pages[idx] = meeting;
+            }
             public void Delete(Database.Objects.Page meeting)
             {
                 Assert.IsNotNull(meeting);
@@ -225,6 +476,14 @@ namespace ProductivityTools.Meetings.WebApi.Tests
 
         private class FakeTreeQueries : ITreeQueries
         {
+            private readonly HashSet<int>? _ownedJournalIds;
+            public int[]? LastVerifiedTreeIds { get; private set; }
+
+            public FakeTreeQueries(IEnumerable<int>? ownedJournalIds = null)
+            {
+                _ownedJournalIds = ownedJournalIds != null ? new HashSet<int>(ownedJournalIds) : null;
+            }
+
             public System.Collections.Generic.List<Database.Objects.Journal> Journals { get; } = new()
             {
                 new Database.Objects.Journal { JournalId = 1, ParentId = 1, Name = "Root", Deleted = false, Archived = false },
@@ -239,7 +498,15 @@ namespace ProductivityTools.Meetings.WebApi.Tests
             public System.Collections.Generic.List<Database.Objects.Journal> GetUserJournals(string email, bool includeArchived = false)
                 => Journals.Where(x => x.JournalId != 1 && !x.Deleted && (includeArchived || !x.Archived)).ToList();
             public Database.Objects.Journal GetTreeNode(int id) => Journals.Single(x => x.JournalId == id);
-            public bool ValidateOnershipCall(string email, int[] treeIds) => true;
+            public bool ValidateOnershipCall(string email, int[] treeIds)
+            {
+                LastVerifiedTreeIds = treeIds;
+                if (_ownedJournalIds == null)
+                {
+                    return true;
+                }
+                return treeIds.All(id => _ownedJournalIds.Contains(id));
+            }
             public Database.Objects.Journal GetJournalByPublicHash(string publicHash) => null!;
             public System.Collections.Generic.List<Database.Objects.Journal> GetChildJournals(int parentId, bool includeArchived = false) => new();
             public string GetJournalPath(int journalId) => string.Empty;

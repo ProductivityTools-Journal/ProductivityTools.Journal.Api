@@ -54,6 +54,10 @@ namespace ProducvitityTools.Meetings.Commands
         public void Move(int source, int target)
         {
             var sourceElement = this.MeetingContext.Journal.Where(x => x.JournalId == source).FirstOrDefault();
+            if (sourceElement == null)
+            {
+                return;
+            }
             sourceElement.ParentId = target;
             MeetingContext.Update(sourceElement);
             MeetingContext.SaveChanges();
@@ -62,6 +66,10 @@ namespace ProducvitityTools.Meetings.Commands
         public Journal RenameJournal(int journalId, string newName)
         {
             var sourceElement = this.MeetingContext.Journal.Where(x => x.JournalId == journalId).FirstOrDefault();
+            if (sourceElement == null)
+            {
+                return null;
+            }
             sourceElement.Name = newName;
             MeetingContext.Update(sourceElement);
             MeetingContext.SaveChanges();
@@ -77,6 +85,10 @@ namespace ProducvitityTools.Meetings.Commands
         public string GetPublicHash(int journalId)
         {
             var sourceElement = this.MeetingContext.Journal.Where(x => x.JournalId == journalId).FirstOrDefault();
+            if (sourceElement == null)
+            {
+                return null;
+            }
             if (!string.IsNullOrEmpty(sourceElement.PublicHash))
             {
                 return sourceElement.PublicHash;
@@ -91,6 +103,10 @@ namespace ProducvitityTools.Meetings.Commands
         public Journal SetInboxName(int journalId, string inboxName)
         {
             var sourceElement = this.MeetingContext.Journal.Where(x => x.JournalId == journalId).FirstOrDefault();
+            if (sourceElement == null)
+            {
+                return null;
+            }
             sourceElement.InboxName = inboxName;
             MeetingContext.Update(sourceElement);
             MeetingContext.SaveChanges();
@@ -100,6 +116,10 @@ namespace ProducvitityTools.Meetings.Commands
         public Journal RemoveInboxName(int journalId)
         {
             var sourceElement = this.MeetingContext.Journal.Where(x => x.JournalId == journalId).FirstOrDefault();
+            if (sourceElement == null)
+            {
+                return null;
+            }
             sourceElement.InboxName = null;
             MeetingContext.Update(sourceElement);
             MeetingContext.SaveChanges();
@@ -109,6 +129,10 @@ namespace ProducvitityTools.Meetings.Commands
         public Journal ArchiveJournal(int journalId, bool archived = true)
         {
             var sourceElement = this.MeetingContext.Journal.Where(x => x.JournalId == journalId).FirstOrDefault();
+            if (sourceElement == null)
+            {
+                return null;
+            }
             sourceElement.Archived = archived;
             MeetingContext.Update(sourceElement);
             MeetingContext.SaveChanges();

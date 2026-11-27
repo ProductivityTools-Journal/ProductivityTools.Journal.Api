@@ -80,6 +80,13 @@ namespace ProducvitityTools.Meetings.Queries
             return result;
         }
 
+        public Page GetPageById(int pageId)
+        {
+            return this.MeetingContext.Pages
+                .AsNoTracking()
+                .SingleOrDefault(x => x.PageId == pageId);
+        }
+
         public Page GetPageByPublicHash(string publicHash)
         {
             if (string.IsNullOrEmpty(publicHash))

@@ -158,24 +158,53 @@ namespace ProductivityTools.Meetings.WebApi.Controllers
 
 
         [HttpPost]
+        [Authorize]
+        [AuthenticatedUsers]
         [Route(Consts.AddMeetingName)]
-        //add validation
-        public CoreObjects.Page Save(CoreObjects.Page meeting)
+        public ActionResult<CoreObjects.Page> Save(CoreObjects.Page meeting)
         {
-            Database.Objects.Page dbMeeting = this.mapper.Map<Database.Objects.Page>(meeting);
-            Database.Objects.Page savedMeeting = MeetingCommands.Save(dbMeeting);
-            var result = this.mapper.Map<CoreObjects.Page>(savedMeeting);
-            return result;
+            try
+            {
+                var result = this.MeetingService.SavePage(UserEmail, meeting);
+                return Ok(result);
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+            catch (KeyNotFoundException)
+            {
+                return NotFound();
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden);
+            }
         }
 
-      
-
         [HttpPost]
+        [Authorize]
+        [AuthenticatedUsers]
         [Route(Consts.UpdateMeetingName)]
-        public void Update(CoreObjects.Page meeting)
+        public IActionResult Update(CoreObjects.Page meeting)
         {
-            Database.Objects.Page dbMeeting = this.mapper.Map<Database.Objects.Page>(meeting);
-            MeetingCommands.Update(dbMeeting);
+            try
+            {
+                this.MeetingService.UpdatePage(UserEmail, meeting);
+                return Ok();
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+            catch (KeyNotFoundException)
+            {
+                return NotFound();
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden);
+            }
         }
 
         [HttpPost]

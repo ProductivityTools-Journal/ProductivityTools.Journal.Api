@@ -77,6 +77,97 @@ namespace ProductivityTools.Meetings.Services
             return result;
         }
 
+        public CoreObjects.Page SavePage(string email, CoreObjects.Page page)
+        {
+            if (page == null)
+            {
+                throw new ArgumentException("Page is required.", nameof(page));
+            }
+
+            if (!page.JournalId.HasValue || page.JournalId.Value <= 0)
+            {
+                throw new ArgumentException("Valid JournalId is required.", nameof(page));
+            }
+
+            int[] journalIdsToVerify;
+            if (page.PageId.HasValue)
+            {
+                if (page.PageId.Value <= 0)
+                {
+                    throw new ArgumentException("Valid PageId is required when updating an existing page.", nameof(page));
+                }
+
+                var existingPage = this.MeetingQueries.GetPageById(page.PageId.Value);
+                if (existingPage == null || existingPage.Deleted)
+                {
+                    throw new KeyNotFoundException($"Page {page.PageId.Value} not found.");
+                }
+
+                if (!existingPage.JournalId.HasValue)
+                {
+                    throw new UnauthorizedAccessException();
+                }
+
+                journalIdsToVerify = existingPage.JournalId.Value == page.JournalId.Value
+                    ? new[] { existingPage.JournalId.Value }
+                    : new[] { existingPage.JournalId.Value, page.JournalId.Value };
+            }
+            else
+            {
+                journalIdsToVerify = new[] { page.JournalId.Value };
+            }
+
+            if (!this.TreeQueries.ValidateOnershipCall(email, journalIdsToVerify))
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            var dbPage = this.Mapper.Map<Database.Objects.Page>(page);
+            var savedPage = this.MeetingCommand.Save(dbPage);
+            return this.Mapper.Map<CoreObjects.Page>(savedPage);
+        }
+
+        public void UpdatePage(string email, CoreObjects.Page page)
+        {
+            if (page == null)
+            {
+                throw new ArgumentException("Page is required.", nameof(page));
+            }
+
+            if (!page.PageId.HasValue || page.PageId.Value <= 0)
+            {
+                throw new ArgumentException("Valid PageId is required.", nameof(page));
+            }
+
+            if (!page.JournalId.HasValue || page.JournalId.Value <= 0)
+            {
+                throw new ArgumentException("Valid JournalId is required.", nameof(page));
+            }
+
+            var existingPage = this.MeetingQueries.GetPageById(page.PageId.Value);
+            if (existingPage == null || existingPage.Deleted)
+            {
+                throw new KeyNotFoundException($"Page {page.PageId.Value} not found.");
+            }
+
+            if (!existingPage.JournalId.HasValue)
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            var journalIdsToVerify = existingPage.JournalId.Value == page.JournalId.Value
+                ? new[] { existingPage.JournalId.Value }
+                : new[] { existingPage.JournalId.Value, page.JournalId.Value };
+
+            if (!this.TreeQueries.ValidateOnershipCall(email, journalIdsToVerify))
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            var dbPage = this.Mapper.Map<Database.Objects.Page>(page);
+            this.MeetingCommand.Update(dbPage);
+        }
+
         public void DeletePage(string email, int meetingId)
         {
             var meeting = this.MeetingQueries.GetPage(email, meetingId);
