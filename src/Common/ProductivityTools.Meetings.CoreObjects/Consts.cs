@@ -24,6 +24,8 @@ namespace ProductivityTools.Meetings.CoreObjects
         public const string TreeControllerMoveName = "Move";
         public const string SetInboxName = "SetInboxName";
         public const string RemoveInboxName = "RemoveInboxName";
+        public const string SetGetTaskInbox = "SetGetTaskInbox";
+        public const string RemoveGetTaskInbox = "RemoveGetTaskInbox";
         public const string Archive = "Archive";
         public const string Unarchive = "Unarchive";
     }

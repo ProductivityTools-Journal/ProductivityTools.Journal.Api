@@ -127,6 +127,70 @@ namespace ProductivityTools.Meetings.WebApi.Controllers
 
         [HttpPost]
         [Authorize]
+        [AuthenticatedUsers]
+        [Route(Consts.SetGetTaskInbox)]
+        public ActionResult<CoreObjects.Journal> SetGetTaskInbox(SetGetTaskInboxRequest request)
+        {
+            if (request == null)
+            {
+                return BadRequest("Request body is required.");
+            }
+
+            try
+            {
+                var r = this.TreeServices.SetGetTaskInbox(
+                    UserEmail,
+                    request.JournalId,
+                    request.GetTaskInboxElementId,
+                    request.GetTaskInboxName);
+                return Ok(r);
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+            catch (KeyNotFoundException)
+            {
+                return NotFound();
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden);
+            }
+        }
+
+        [HttpPost]
+        [Authorize]
+        [AuthenticatedUsers]
+        [Route(Consts.RemoveGetTaskInbox)]
+        public ActionResult<CoreObjects.Journal> RemoveGetTaskInbox(RemoveGetTaskInboxRequest request)
+        {
+            if (request == null)
+            {
+                return BadRequest("Request body is required.");
+            }
+
+            try
+            {
+                var r = this.TreeServices.RemoveGetTaskInbox(UserEmail, request.JournalId);
+                return Ok(r);
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+            catch (KeyNotFoundException)
+            {
+                return NotFound();
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden);
+            }
+        }
+
+        [HttpPost]
+        [Authorize]
         [Route(Consts.Archive)]
         public CoreObjects.Journal Archive(ArchiveJournalRequest request)
         {

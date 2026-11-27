@@ -22,6 +22,7 @@ namespace ProductivityTools.Meetings.Database
         //public DbSet<JournalItemNotes> JournalItemNotes { get; set; }
         public DbSet<Objects.Journal> Journal { get; set; }
         public DbSet<JournalOwner> JournalOwner { get; set; }
+        public DbSet<PageTaskLink> PageTaskLinks { get; set; }
 
 
         private static readonly ILoggerFactory DbLoggerFactory = LoggerFactory.Create(builder =>
@@ -56,6 +57,15 @@ namespace ProductivityTools.Meetings.Database
 
             modelBuilder.Entity<JournalOwner>().HasKey("JournalId", "UserId");
             // modelBuilder.Entity<Tree>().HasOne(x => x.Parent).WithMany(x => x.Parent);
+
+            modelBuilder.Entity<PageTaskLink>()
+                .ToTable("PageTaskLink", "j")
+                .HasKey(x => x.PageTaskLinkId);
+            modelBuilder.Entity<PageTaskLink>()
+                .HasIndex(x => x.ClientTaskId)
+                .IsUnique();
+            modelBuilder.Entity<PageTaskLink>()
+                .HasIndex(x => x.PageId);
 
             base.OnModelCreating(modelBuilder);
         }

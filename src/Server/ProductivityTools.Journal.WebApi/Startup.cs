@@ -20,6 +20,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Logging;
 using Microsoft.IdentityModel.Tokens;
+using ProductivityTools.Journal.WebApi.Services;
 using ProductivityTools.Meetings.Services;
 using ProductivityTools.Meetings.WebApi.Controllers;
 using ProducvitityTools.Meetings.Commands;
@@ -48,6 +49,22 @@ namespace ProductivityTools.Meetings.WebApi
             services.ConfigureServicesTreeService();
             services.ConfigureServicesQueries();
             services.ConfigureServicesCommands();
+
+            services.AddHttpClient<IGetTaskClient, GetTaskClient>((sp, client) =>
+            {
+                var config = sp.GetRequiredService<IConfiguration>();
+                var baseUrl = config["GetTask3:BaseUrl"];
+                if (string.IsNullOrWhiteSpace(baseUrl))
+                {
+                    baseUrl = "http://localhost:8009/api/";
+                }
+                if (!baseUrl.EndsWith("/"))
+                {
+                    baseUrl += "/";
+                }
+                client.BaseAddress = new Uri(baseUrl);
+                client.Timeout = TimeSpan.FromSeconds(10);
+            });
 
             services.AddAutoMapper(AppDomain.CurrentDomain.GetAssemblies());
             FirebaseApp.Create();

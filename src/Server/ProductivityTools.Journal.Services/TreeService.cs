@@ -228,6 +228,78 @@ namespace ProductivityTools.Meetings.Services
             return this.Mapper.Map<CoreObjects.Journal>(r);
         }
 
+        public CoreObjects.Journal SetGetTaskInbox(string email, int journalId, int getTaskInboxElementId, string getTaskInboxName)
+        {
+            if (journalId <= 0)
+            {
+                throw new ArgumentException("Valid JournalId is required.", nameof(journalId));
+            }
+            if (getTaskInboxElementId <= 0)
+            {
+                throw new ArgumentException("Valid GetTaskInboxElementId is required.", nameof(getTaskInboxElementId));
+            }
+
+            var hasPermission = this.TreeQueries.ValidateOnershipCall(email, new int[] { journalId });
+            if (!hasPermission)
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            var r = this.TreeCommands.SetGetTaskInbox(journalId, getTaskInboxElementId, getTaskInboxName);
+            if (r == null)
+            {
+                throw new KeyNotFoundException($"Journal {journalId} not found.");
+            }
+            return this.Mapper.Map<CoreObjects.Journal>(r);
+        }
+
+        public CoreObjects.Journal RemoveGetTaskInbox(string email, int journalId)
+        {
+            if (journalId <= 0)
+            {
+                throw new ArgumentException("Valid JournalId is required.", nameof(journalId));
+            }
+
+            var hasPermission = this.TreeQueries.ValidateOnershipCall(email, new int[] { journalId });
+            if (!hasPermission)
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            var r = this.TreeCommands.RemoveGetTaskInbox(journalId);
+            if (r == null)
+            {
+                throw new KeyNotFoundException($"Journal {journalId} not found.");
+            }
+            return this.Mapper.Map<CoreObjects.Journal>(r);
+        }
+
+        public (int JournalId, int InboxElementId, string InboxName)? ResolveDefaultGetTaskInbox(int journalId)
+        {
+            if (journalId <= 0)
+            {
+                return null;
+            }
+
+            var ancestors = this.TreeQueries.GetJournalAncestors(journalId);
+            var matched = ancestors?.FirstOrDefault(x => x.GetTaskInboxElementId.HasValue && x.GetTaskInboxElementId.Value > 0);
+            if (matched == null)
+            {
+                return null;
+            }
+
+            return (matched.JournalId, matched.GetTaskInboxElementId.Value, matched.GetTaskInboxName);
+        }
+
+        public void RefreshGetTaskInboxName(int journalId, string getTaskInboxName)
+        {
+            if (journalId <= 0 || string.IsNullOrWhiteSpace(getTaskInboxName))
+            {
+                return;
+            }
+            this.TreeCommands.UpdateGetTaskInboxName(journalId, getTaskInboxName);
+        }
+
         public CoreObjects.Journal ArchiveJournal(string email, int journalId, bool archived = true)
         {
             var hasPermission = this.TreeQueries.ValidateOnershipCall(email, new int[] { journalId });

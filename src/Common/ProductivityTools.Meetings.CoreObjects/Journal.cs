@@ -15,6 +15,8 @@ namespace ProductivityTools.Meetings.CoreObjects
         public string PublicHash { get; set; }
         public string InboxName { get; set; }
         public bool Archived { get; set; }
+        public int? GetTaskInboxElementId { get; set; }
+        public string GetTaskInboxName { get; set; }
 
         public Journal(string name)
         {

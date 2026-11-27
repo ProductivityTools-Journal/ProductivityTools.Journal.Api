@@ -13,6 +13,7 @@ namespace ProducvitityTools.Meetings.Commands
             services.AddScoped<IJournalCommands, JournalCommands>();
             services.AddScoped<ITreeCommands, TreeCommands>();
             services.AddScoped<IPermissionCommands, PermissionCommands>();
+            services.AddScoped<IPageTaskLinkCommands, PageTaskLinkCommands>();
             services.ConfigureServicesDatabase();
             return services;
         }

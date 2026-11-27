@@ -497,6 +497,26 @@ namespace ProductivityTools.Meetings.WebApi.Tests
                 => Journals.Where(x => x.ParentId == parentId && x.JournalId != x.ParentId && !x.Deleted && (includeArchived || !x.Archived)).ToList();
             public System.Collections.Generic.List<Database.Objects.Journal> GetUserJournals(string email, bool includeArchived = false)
                 => Journals.Where(x => x.JournalId != 1 && !x.Deleted && (includeArchived || !x.Archived)).ToList();
+            public System.Collections.Generic.List<Database.Objects.Journal> GetJournalAncestors(int journalId)
+            {
+                var result = new List<Database.Objects.Journal>();
+                int? currentId = journalId;
+                while (currentId.HasValue)
+                {
+                    var node = Journals.SingleOrDefault(x => x.JournalId == currentId.Value && !x.Deleted);
+                    if (node == null || node.JournalId == 1 || node.Name == "Root")
+                    {
+                        break;
+                    }
+                    result.Add(node);
+                    if (!node.ParentId.HasValue || node.ParentId.Value == node.JournalId)
+                    {
+                        break;
+                    }
+                    currentId = node.ParentId.Value;
+                }
+                return result;
+            }
             public Database.Objects.Journal GetTreeNode(int id) => Journals.Single(x => x.JournalId == id);
             public bool ValidateOnershipCall(string email, int[] treeIds)
             {
@@ -526,6 +546,29 @@ namespace ProductivityTools.Meetings.WebApi.Tests
             public string GetPublicHash(int journalId) => throw new NotImplementedException();
             public Database.Objects.Journal SetInboxName(int journalId, string inboxName) => throw new NotImplementedException();
             public Database.Objects.Journal RemoveInboxName(int journalId) => throw new NotImplementedException();
+            public Database.Objects.Journal SetGetTaskInbox(int journalId, int getTaskInboxElementId, string getTaskInboxName)
+            {
+                var j = _journals.SingleOrDefault(x => x.JournalId == journalId);
+                if (j == null) return null!;
+                j.GetTaskInboxElementId = getTaskInboxElementId;
+                j.GetTaskInboxName = getTaskInboxName;
+                return j;
+            }
+            public Database.Objects.Journal RemoveGetTaskInbox(int journalId)
+            {
+                var j = _journals.SingleOrDefault(x => x.JournalId == journalId);
+                if (j == null) return null!;
+                j.GetTaskInboxElementId = null;
+                j.GetTaskInboxName = null;
+                return j;
+            }
+            public Database.Objects.Journal UpdateGetTaskInboxName(int journalId, string getTaskInboxName)
+            {
+                var j = _journals.SingleOrDefault(x => x.JournalId == journalId);
+                if (j == null) return null!;
+                j.GetTaskInboxName = getTaskInboxName;
+                return j;
+            }
             public Database.Objects.Journal ArchiveJournal(int journalId, bool archived = true)
             {
                 var j = _journals.Single(x => x.JournalId == journalId);

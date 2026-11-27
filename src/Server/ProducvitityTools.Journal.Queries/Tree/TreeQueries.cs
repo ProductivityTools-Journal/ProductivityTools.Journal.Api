@@ -16,6 +16,7 @@ namespace ProducvitityTools.Meetings.Queries
         ProductivityTools.Meetings.Database.Objects.Journal GetRoot();
         List<ProductivityTools.Meetings.Database.Objects.Journal> GetTree(string email, int parentId, bool includeArchived = false);
         List<ProductivityTools.Meetings.Database.Objects.Journal> GetUserJournals(string email, bool includeArchived = false);
+        List<ProductivityTools.Meetings.Database.Objects.Journal> GetJournalAncestors(int journalId);
         ProductivityTools.Meetings.Database.Objects.Journal GetTreeNode(int id);
         bool ValidateOnershipCall(string email, int[] treeIds);
         ProductivityTools.Meetings.Database.Objects.Journal GetJournalByPublicHash(string publicHash);
@@ -62,32 +63,32 @@ namespace ProducvitityTools.Meetings.Queries
             var sql = includeArchived
                 ? @"
                 WITH UserTree AS (
-                    SELECT j.JournalId, j.ParentId, j.Name, j.Deleted, j.PublicHash, j.InboxName, j.Archived
+                    SELECT j.JournalId, j.ParentId, j.Name, j.Deleted, j.PublicHash, j.InboxName, j.Archived, j.GetTaskInboxElementId, j.GetTaskInboxName
                     FROM [j].[Journal] j
                     INNER JOIN [j].[JournalOwner] jo ON j.JournalId = jo.JournalId
                     INNER JOIN [j].[User] u ON jo.UserId = u.UserId
                     WHERE u.email = {0} AND j.Deleted = 0
                     UNION ALL
-                    SELECT child.JournalId, child.ParentId, child.Name, child.Deleted, child.PublicHash, child.InboxName, child.Archived
+                    SELECT child.JournalId, child.ParentId, child.Name, child.Deleted, child.PublicHash, child.InboxName, child.Archived, child.GetTaskInboxElementId, child.GetTaskInboxName
                     FROM [j].[Journal] child
                     INNER JOIN UserTree parent ON child.ParentId = parent.JournalId
                     WHERE child.JournalId != child.ParentId AND child.Deleted = 0
                 )
-                SELECT DISTINCT JournalId, ParentId, Name, Deleted, PublicHash, InboxName, Archived FROM UserTree;"
+                SELECT DISTINCT JournalId, ParentId, Name, Deleted, PublicHash, InboxName, Archived, GetTaskInboxElementId, GetTaskInboxName FROM UserTree;"
                 : @"
                 WITH UserTree AS (
-                    SELECT j.JournalId, j.ParentId, j.Name, j.Deleted, j.PublicHash, j.InboxName, j.Archived
+                    SELECT j.JournalId, j.ParentId, j.Name, j.Deleted, j.PublicHash, j.InboxName, j.Archived, j.GetTaskInboxElementId, j.GetTaskInboxName
                     FROM [j].[Journal] j
                     INNER JOIN [j].[JournalOwner] jo ON j.JournalId = jo.JournalId
                     INNER JOIN [j].[User] u ON jo.UserId = u.UserId
                     WHERE u.email = {0} AND j.Deleted = 0 AND j.Archived = 0
                     UNION ALL
-                    SELECT child.JournalId, child.ParentId, child.Name, child.Deleted, child.PublicHash, child.InboxName, child.Archived
+                    SELECT child.JournalId, child.ParentId, child.Name, child.Deleted, child.PublicHash, child.InboxName, child.Archived, child.GetTaskInboxElementId, child.GetTaskInboxName
                     FROM [j].[Journal] child
                     INNER JOIN UserTree parent ON child.ParentId = parent.JournalId
                     WHERE child.JournalId != child.ParentId AND child.Deleted = 0 AND child.Archived = 0
                 )
-                SELECT DISTINCT JournalId, ParentId, Name, Deleted, PublicHash, InboxName, Archived FROM UserTree;";
+                SELECT DISTINCT JournalId, ParentId, Name, Deleted, PublicHash, InboxName, Archived, GetTaskInboxElementId, GetTaskInboxName FROM UserTree;";
 
             var result = this.MeetingContext.Journal
                 .FromSqlRaw(sql, email)
@@ -95,6 +96,29 @@ namespace ProducvitityTools.Meetings.Queries
                 .ToList();
 
             return result;
+        }
+
+        public List<ProductivityTools.Meetings.Database.Objects.Journal> GetJournalAncestors(int journalId)
+        {
+            var sql = @"
+                WITH Ancestors AS (
+                    SELECT j.JournalId, j.ParentId, j.Name, j.Deleted, j.PublicHash, j.InboxName, j.Archived, j.GetTaskInboxElementId, j.GetTaskInboxName, 0 AS Depth
+                    FROM [j].[Journal] j
+                    WHERE j.JournalId = {0} AND j.Deleted = 0 AND j.JournalId != 1 AND j.ParentId IS NOT NULL AND j.Name != 'Root'
+                    UNION ALL
+                    SELECT parent.JournalId, parent.ParentId, parent.Name, parent.Deleted, parent.PublicHash, parent.InboxName, parent.Archived, parent.GetTaskInboxElementId, parent.GetTaskInboxName, a.Depth + 1 AS Depth
+                    FROM [j].[Journal] parent
+                    INNER JOIN Ancestors a ON parent.JournalId = a.ParentId
+                    WHERE parent.JournalId != a.JournalId AND parent.Deleted = 0 AND parent.JournalId != 1 AND parent.ParentId IS NOT NULL AND parent.Name != 'Root' AND a.Depth < 50
+                )
+                SELECT JournalId, ParentId, Name, Deleted, PublicHash, InboxName, Archived, GetTaskInboxElementId, GetTaskInboxName
+                FROM Ancestors
+                ORDER BY Depth ASC;";
+
+            return this.MeetingContext.Journal
+                .FromSqlRaw(sql, journalId)
+                .AsNoTracking()
+                .ToList();
         }
 
         public ProductivityTools.Meetings.Database.Objects.Journal GetTreeNode(int id)

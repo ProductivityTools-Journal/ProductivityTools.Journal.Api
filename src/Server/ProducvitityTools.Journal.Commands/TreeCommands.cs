@@ -22,6 +22,9 @@ namespace ProducvitityTools.Meetings.Commands
         string GetPublicHash(int journalId);
         Journal SetInboxName(int journalId, string inboxName);
         Journal RemoveInboxName(int journalId);
+        Journal SetGetTaskInbox(int journalId, int getTaskInboxElementId, string getTaskInboxName);
+        Journal RemoveGetTaskInbox(int journalId);
+        Journal UpdateGetTaskInboxName(int journalId, string getTaskInboxName);
         Journal ArchiveJournal(int journalId, bool archived = true);
     }
 
@@ -121,6 +124,47 @@ namespace ProducvitityTools.Meetings.Commands
                 return null;
             }
             sourceElement.InboxName = null;
+            MeetingContext.Update(sourceElement);
+            MeetingContext.SaveChanges();
+            return sourceElement;
+        }
+
+        public Journal SetGetTaskInbox(int journalId, int getTaskInboxElementId, string getTaskInboxName)
+        {
+            var sourceElement = this.MeetingContext.Journal.Where(x => x.JournalId == journalId).FirstOrDefault();
+            if (sourceElement == null)
+            {
+                return null;
+            }
+            sourceElement.GetTaskInboxElementId = getTaskInboxElementId;
+            sourceElement.GetTaskInboxName = getTaskInboxName;
+            MeetingContext.Update(sourceElement);
+            MeetingContext.SaveChanges();
+            return sourceElement;
+        }
+
+        public Journal RemoveGetTaskInbox(int journalId)
+        {
+            var sourceElement = this.MeetingContext.Journal.Where(x => x.JournalId == journalId).FirstOrDefault();
+            if (sourceElement == null)
+            {
+                return null;
+            }
+            sourceElement.GetTaskInboxElementId = null;
+            sourceElement.GetTaskInboxName = null;
+            MeetingContext.Update(sourceElement);
+            MeetingContext.SaveChanges();
+            return sourceElement;
+        }
+
+        public Journal UpdateGetTaskInboxName(int journalId, string getTaskInboxName)
+        {
+            var sourceElement = this.MeetingContext.Journal.Where(x => x.JournalId == journalId).FirstOrDefault();
+            if (sourceElement == null)
+            {
+                return null;
+            }
+            sourceElement.GetTaskInboxName = getTaskInboxName;
             MeetingContext.Update(sourceElement);
             MeetingContext.SaveChanges();
             return sourceElement;

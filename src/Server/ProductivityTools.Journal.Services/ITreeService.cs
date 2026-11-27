@@ -19,6 +19,10 @@ namespace ProductivityTools.Meetings.Services
         string GetPublicHash(string email, int journalId);
         CoreObjects.Journal SetInboxName(string email, int journalId, string inboxName);
         CoreObjects.Journal RemoveInboxName(string email, int journalId);
+        CoreObjects.Journal SetGetTaskInbox(string email, int journalId, int getTaskInboxElementId, string getTaskInboxName);
+        CoreObjects.Journal RemoveGetTaskInbox(string email, int journalId);
+        (int JournalId, int InboxElementId, string InboxName)? ResolveDefaultGetTaskInbox(int journalId);
+        void RefreshGetTaskInboxName(int journalId, string getTaskInboxName);
         CoreObjects.Journal ArchiveJournal(string email, int journalId, bool archived = true);
     }
 }

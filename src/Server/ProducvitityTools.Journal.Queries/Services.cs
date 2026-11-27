@@ -12,6 +12,7 @@ namespace ProducvitityTools.Meetings.Queries
         {
             services.AddScoped<IMeetingQueries, MeetingQueries>();
             services.AddScoped<ITreeQueries, TreeQueries>();
+            services.AddScoped<IPageTaskLinkQueries, PageTaskLinkQueries>();
             services.ConfigureServicesDatabase();
             return services;
         }
