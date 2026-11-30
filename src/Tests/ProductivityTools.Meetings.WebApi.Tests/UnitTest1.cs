@@ -418,6 +418,99 @@ namespace ProductivityTools.Meetings.WebApi.Tests
             Assert.IsInstanceOfType(notFoundUpdate, typeof(NotFoundResult));
         }
 
+        [TestMethod]
+        public void PageService_SearchPages_FindsMultiWordPolishAndGeneratesSnippet()
+        {
+            var fakeMeetingQueries = new FakeMeetingQueries();
+            fakeMeetingQueries.Pages.Clear();
+            fakeMeetingQueries.Pages.AddRange(new[]
+            {
+                new Database.Objects.Page
+                {
+                    PageId = 101,
+                    JournalId = 2,
+                    Subject = "Page",
+                    Date = new DateTime(2026, 11, 20),
+                    Pinned = false,
+                    Deleted = false,
+                    PlainText = "Zakupy zimowe\nTrzeba kupić żółw oraz ciepłą kurtkę do szkoły przed wyjazdem."
+                },
+                new Database.Objects.Page
+                {
+                    PageId = 102,
+                    JournalId = 3,
+                    Subject = "Page",
+                    Date = new DateTime(2026, 11, 19),
+                    Pinned = false,
+                    Deleted = false,
+                    PlainText = "Archiwalna notatka\nŻółw w archiwum i szkoła."
+                },
+                new Database.Objects.Page
+                {
+                    PageId = 103,
+                    JournalId = 2,
+                    Subject = "Page",
+                    Date = new DateTime(2026, 11, 18),
+                    Pinned = false,
+                    Deleted = true,
+                    PlainText = "Usunięta notatka o żółwiu i szkole."
+                }
+            });
+
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2, 3 });
+            var fakeJournalCommands = new FakeJournalCommands(fakeMeetingQueries.Pages);
+            var mapper = Mapper;
+            var treeService = new TreeService(fakeTreeQueries, new FakeTreeCommands(fakeTreeQueries.Journals), fakeJournalCommands, null!, fakeMeetingQueries, mapper);
+            var pageService = new PageService(fakeMeetingQueries, fakeJournalCommands, treeService, fakeTreeQueries, mapper);
+
+            var activeOnly = pageService.SearchPages("user@test.com", new SearchPagesRequest
+            {
+                Query = "zolw szkoly",
+                IncludeArchived = false,
+                Take = 20,
+                Skip = 0
+            });
+
+            Assert.AreEqual(1, activeOnly.TotalCount);
+            Assert.AreEqual(1, activeOnly.Items.Count);
+            Assert.AreEqual(101, activeOnly.Items[0].PageId);
+            Assert.AreEqual("Zakupy zimowe", activeOnly.Items[0].Title);
+            Assert.AreEqual("Active Node", activeOnly.Items[0].Path);
+            Assert.IsTrue(activeOnly.Items[0].Snippet.Contains("żółw"));
+            Assert.IsFalse(activeOnly.HasMore);
+
+            var withArchived = pageService.SearchPages("user@test.com", new SearchPagesRequest
+            {
+                Query = "zolw",
+                IncludeArchived = true,
+                Take = 20,
+                Skip = 0
+            });
+            Assert.AreEqual(2, withArchived.TotalCount);
+
+            var controller = new PageController(fakeMeetingQueries, fakeJournalCommands, pageService, treeService, mapper, null!, null!);
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress", "user@test.com")
+                    }, "TestAuth"))
+                }
+            };
+
+            var forbiddenSearch = controller.Search(new SearchPagesRequest { Query = "zolw", JournalId = 999 });
+            Assert.IsInstanceOfType(forbiddenSearch.Result, typeof(StatusCodeResult));
+            Assert.AreEqual(StatusCodes.Status403Forbidden, ((StatusCodeResult)forbiddenSearch.Result).StatusCode);
+
+            var okSearch = controller.Search(new SearchPagesRequest { Query = "zolw", JournalId = 2 });
+            Assert.IsInstanceOfType(okSearch.Result, typeof(OkObjectResult));
+            var payload = ((OkObjectResult)okSearch.Result).Value as SearchPagesResponse;
+            Assert.IsNotNull(payload);
+            Assert.AreEqual(1, payload.TotalCount);
+        }
+
         private class FakeMeetingQueries : IMeetingQueries
         {
             public System.Collections.Generic.List<Database.Objects.Page> Pages { get; } = new()
@@ -433,6 +526,43 @@ namespace ProductivityTools.Meetings.WebApi.Tests
             public Database.Objects.Page GetPageByPublicHash(string publicHash) => null!;
             public System.Collections.Generic.List<Database.Objects.Page> GetPagesByJournalIds(System.Collections.Generic.List<int> journalIds) => new();
             public System.Collections.Generic.List<Database.Objects.Page> GetPagesWithoutPlainText(int count = 1000) => new();
+
+            private static string Norm(string? s)
+            {
+                if (string.IsNullOrEmpty(s)) return string.Empty;
+                var lower = s.ToLowerInvariant().Replace('ł', 'l');
+                var decomposed = lower.Normalize(System.Text.NormalizationForm.FormD);
+                var sb = new System.Text.StringBuilder(decomposed.Length);
+                foreach (var c in decomposed)
+                {
+                    if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
+                    {
+                        sb.Append(c);
+                    }
+                }
+                return sb.ToString();
+            }
+
+            public (System.Collections.Generic.List<Database.Objects.Page> Items, int TotalCount) SearchPages(
+                System.Collections.Generic.List<int> verifiedJournalIds,
+                System.Collections.Generic.List<string> tokens,
+                int skip,
+                int take)
+            {
+                var matched = Pages
+                    .Where(p => !p.Deleted && p.JournalId.HasValue && verifiedJournalIds.Contains(p.JournalId.Value))
+                    .Where(p =>
+                    {
+                        var hay = Norm(p.PlainText) + " " + Norm(p.Subject) + " " + (string.IsNullOrEmpty(p.PlainText) ? Norm(p.Content) : "");
+                        return tokens.All(t => hay.Contains(Norm(t), StringComparison.Ordinal));
+                    })
+                    .OrderByDescending(p => p.Pinned)
+                    .ThenByDescending(p => p.Date)
+                    .ToList();
+
+                return (matched.Skip(skip).Take(take).ToList(), matched.Count);
+            }
+
             public string GetServerName() => string.Empty;
         }
 
@@ -529,8 +659,18 @@ namespace ProductivityTools.Meetings.WebApi.Tests
             }
             public Database.Objects.Journal GetJournalByPublicHash(string publicHash) => null!;
             public System.Collections.Generic.List<Database.Objects.Journal> GetChildJournals(int parentId, bool includeArchived = false) => new();
-            public string GetJournalPath(int journalId) => string.Empty;
-            public System.Collections.Generic.Dictionary<int, string> GetJournalPaths(System.Collections.Generic.IEnumerable<int> journalIds) => new();
+            public string GetJournalPath(int journalId) => GetJournalPaths(new[] { journalId }).TryGetValue(journalId, out var p) ? p : string.Empty;
+            public System.Collections.Generic.Dictionary<int, string> GetJournalPaths(System.Collections.Generic.IEnumerable<int> journalIds)
+            {
+                var result = new Dictionary<int, string>();
+                foreach (var id in journalIds.Distinct())
+                {
+                    var ancestors = GetJournalAncestors(id);
+                    ancestors.Reverse();
+                    result[id] = string.Join(" / ", ancestors.Select(a => a.Name));
+                }
+                return result;
+            }
             public System.Collections.Generic.List<int> GetFlatChildsIdPublic(int parentId, bool includeArchived = false) => new();
         }
 

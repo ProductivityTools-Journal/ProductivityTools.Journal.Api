@@ -12,5 +12,6 @@ namespace ProductivityTools.Meetings.Services
         string GetPublicHash(string email, int pageId);
         CoreObjects.Page GetPublicPage(string publicHash);
         List<CoreObjects.Page> GetPublicPages(string publicHash);
+        SearchPagesResponse SearchPages(string email, SearchPagesRequest request);
     }
 }

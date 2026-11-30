@@ -13,6 +13,7 @@ namespace ProducvitityTools.Meetings.Queries
         Page GetPageByPublicHash(string publicHash);
         List<Page> GetPagesByJournalIds(List<int> journalIds);
         List<Page> GetPagesWithoutPlainText(int count = 1000);
+        (List<Page> Items, int TotalCount) SearchPages(List<int> verifiedJournalIds, List<string> tokens, int skip, int take);
 
         string GetServerName();
     }

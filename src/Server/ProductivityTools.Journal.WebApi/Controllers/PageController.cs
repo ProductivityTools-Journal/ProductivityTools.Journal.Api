@@ -143,6 +143,23 @@ namespace ProductivityTools.Meetings.WebApi.Controllers
             return result;
         }
 
+        [HttpPost]
+        [Authorize]
+        [AuthenticatedUsers]
+        [Route(Consts.SearchName)]
+        public ActionResult<SearchPagesResponse> Search(SearchPagesRequest request)
+        {
+            try
+            {
+                var result = this.MeetingService.SearchPages(UserEmail, request);
+                return Ok(result);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden);
+            }
+        }
+
 
 
         [HttpPost]

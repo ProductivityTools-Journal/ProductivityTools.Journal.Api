@@ -635,6 +635,7 @@ namespace ProductivityTools.Meetings.WebApi.Tests
             public Database.Objects.Page GetPageByPublicHash(string publicHash) => null!;
             public List<Database.Objects.Page> GetPagesByJournalIds(List<int> journalIds) => new();
             public List<Database.Objects.Page> GetPagesWithoutPlainText(int count = 1000) => new();
+            public (List<Database.Objects.Page> Items, int TotalCount) SearchPages(List<int> verifiedJournalIds, List<string> tokens, int skip, int take) => (new List<Database.Objects.Page>(), 0);
             public string GetServerName() => string.Empty;
         }
 

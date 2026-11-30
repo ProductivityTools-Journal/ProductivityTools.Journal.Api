@@ -133,5 +133,78 @@ namespace ProducvitityTools.Meetings.Queries
                 .ToList();
             return result;
         }
+
+        private static string EscapeLikePattern(string value)
+        {
+            return value
+                .Replace("\\", "\\\\")
+                .Replace("%", "\\%")
+                .Replace("_", "\\_")
+                .Replace("[", "\\[");
+        }
+
+        public (List<Page> Items, int TotalCount) SearchPages(List<int> verifiedJournalIds, List<string> tokens, int skip, int take)
+        {
+            if (verifiedJournalIds == null || verifiedJournalIds.Count == 0 || tokens == null || tokens.Count == 0)
+            {
+                return (new List<Page>(), 0);
+            }
+
+            const string searchCollation = "Latin1_General_100_CI_AI";
+
+            var query = this.MeetingContext.Pages
+                .AsNoTracking()
+                .Where(x => x.JournalId.HasValue && verifiedJournalIds.Contains(x.JournalId.Value) && x.Deleted == false);
+
+            foreach (var rawToken in tokens)
+            {
+                var normalizedToken = rawToken.Replace("ł", "l").Replace("Ł", "l");
+                var pattern = "%" + EscapeLikePattern(normalizedToken) + "%";
+
+                query = query.Where(x =>
+                    (x.PlainText != null && x.PlainText != "" &&
+                        EF.Functions.Like(
+                            EF.Functions.Collate(x.PlainText.Replace("ł", "l").Replace("Ł", "l"), searchCollation),
+                            pattern,
+                            "\\"))
+                    || (x.Subject != null &&
+                        EF.Functions.Like(
+                            EF.Functions.Collate(x.Subject.Replace("ł", "l").Replace("Ł", "l"), searchCollation),
+                            pattern,
+                            "\\"))
+                    || ((x.PlainText == null || x.PlainText == "") && x.Content != null &&
+                        EF.Functions.Like(
+                            EF.Functions.Collate(x.Content.Replace("ł", "l").Replace("Ł", "l"), searchCollation),
+                            pattern,
+                            "\\"))
+                );
+            }
+
+            var totalCount = query.Count();
+            if (totalCount == 0)
+            {
+                return (new List<Page>(), 0);
+            }
+
+            var items = query
+                .OrderByDescending(x => x.Pinned)
+                .ThenByDescending(x => x.Date)
+                .Skip(skip)
+                .Take(take)
+                .Select(x => new Page
+                {
+                    PageId = x.PageId,
+                    JournalId = x.JournalId,
+                    Date = x.Date,
+                    Subject = x.Subject,
+                    Pinned = x.Pinned,
+                    Deleted = x.Deleted,
+                    PlainText = x.PlainText,
+                    Content = (x.PlainText == null || x.PlainText == "") ? x.Content : null
+                })
+                .ToList();
+
+            return (items, totalCount);
+        }
     }
 }
