@@ -1,0 +1,210 @@
+name: Backup and Sync Database
+
+on:
+  schedule:
+    # Daily at 02:00 UTC (03:00 CET / 04:00 CEST)
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Operation mode'
+        required: false
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - backup-only
+          - restore-only
+
+concurrency:
+  group: ptjournal-db-backup-sync
+  cancel-in-progress: false
+
+env:
+  PRIMARY_HOST: 2026-02-M900
+  SECONDARY_HOST: 2024-12-M710Q
+  GCS_BUCKET: pwujczyk-pt-db-backup
+  GCS_OBJECT: ptjournal.bak
+  SQL_INSTANCE: '.\SQL2022'
+  DATABASE_NAME: PTJournal
+
+jobs:
+  resolve-runners:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.resolve.outputs.mode }}
+      primary_runner: ${{ steps.resolve.outputs.primary_runner }}
+      secondary_runner: ${{ steps.resolve.outputs.secondary_runner }}
+    steps:
+      - name: Resolve online primary and secondary runners
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          INPUT_MODE: ${{ github.event.inputs.mode || 'both' }}
+        run: |
+          set -euo pipefail
+
+          MODE="${INPUT_MODE}"
+          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
+
+          RUNNERS_JSON=$(gh api "/repos/${{ github.repository }}/actions/runners")
+
+          echo "Registered runners:"
+          echo "$RUNNERS_JSON" | jq -r '.runners[] | " - \(.name) [status=\(.status)] labels=\([.labels[].name] | join(","))"'
+
+          PRIMARY_RUNNER=$(echo "$RUNNERS_JSON" | jq -r --arg host "$PRIMARY_HOST" '
+            [
+              .runners[]
+              | select(.status == "online")
+              | select(
+                  any(.labels[]; (.name | ascii_downcase) == ($host | ascii_downcase))
+                  or (.name | ascii_downcase) == ($host | ascii_downcase)
+                  or (.name | ascii_downcase | startswith(($host | ascii_downcase) + "-"))
+                )
+              | .name
+            ][0] // ""
+          ')
+
+          SECONDARY_RUNNER=$(echo "$RUNNERS_JSON" | jq -r --arg host "$SECONDARY_HOST" '
+            [
+              .runners[]
+              | select(.status == "online")
+              | select(
+                  any(.labels[]; (.name | ascii_downcase) == ($host | ascii_downcase))
+                  or (.name | ascii_downcase) == ($host | ascii_downcase)
+                  or (.name | ascii_downcase | startswith(($host | ascii_downcase) + "-"))
+                )
+              | .name
+            ][0] // ""
+          ')
+
+          echo "Resolved primary runner (${PRIMARY_HOST}): '${PRIMARY_RUNNER}'"
+          echo "Resolved secondary runner (${SECONDARY_HOST}): '${SECONDARY_RUNNER}'"
+
+          echo "primary_runner=${PRIMARY_RUNNER}" >> "$GITHUB_OUTPUT"
+          echo "secondary_runner=${SECONDARY_RUNNER}" >> "$GITHUB_OUTPUT"
+
+          if [[ -n "$PRIMARY_RUNNER" && "$PRIMARY_RUNNER" == "$SECONDARY_RUNNER" ]]; then
+            echo "::error::Primary and secondary matched the exact same runner ('${PRIMARY_RUNNER}'). Aborting."
+            exit 1
+          fi
+
+          if [[ "$MODE" != "restore-only" && -z "$PRIMARY_RUNNER" ]]; then
+            echo "::error::No online self-hosted runner matched primary host '${PRIMARY_HOST}'."
+            exit 1
+          fi
+
+          if [[ "$MODE" == "restore-only" && -z "$SECONDARY_RUNNER" ]]; then
+            echo "::error::No online self-hosted runner matched secondary host '${SECONDARY_HOST}'."
+            exit 1
+          fi
+
+          if [[ "$MODE" == "both" && -z "$SECONDARY_RUNNER" ]]; then
+            echo "::warning::Secondary runner '${SECONDARY_HOST}' is offline. Cloud backup from '${PRIMARY_HOST}' will still run, then workflow will alert on missed restore."
+          fi
+
+  backup-primary:
+    needs: resolve-runners
+    if: needs.resolve-runners.outputs.mode != 'restore-only' && needs.resolve-runners.outputs.primary_runner != ''
+    runs-on: [self-hosted, "${{ needs.resolve-runners.outputs.primary_runner }}"]
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0'
+
+      - name: Backup PTJournal database to Google Cloud Storage
+        shell: powershell
+        env:
+          GCS_WRITER_KEY_JSON: ${{ secrets.GCS_BACKUP_WRITER_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tempKeyFile = $null
+          try {
+            $keyFileArg = ''
+            if (-not [string]::IsNullOrWhiteSpace($env:GCS_WRITER_KEY_JSON)) {
+              $tempKeyFile = Join-Path $env:RUNNER_TEMP "gcs-writer-key-$([guid]::NewGuid().ToString('N')).json"
+              [System.IO.File]::WriteAllText($tempKeyFile, $env:GCS_WRITER_KEY_JSON, [System.Text.UTF8Encoding]::new($false))
+              $keyFileArg = $tempKeyFile
+            }
+
+            & .\deployment\Backup-DatabaseToGcs.ps1 `
+              -DatabaseName $env:DATABASE_NAME `
+              -SqlInstance $env:SQL_INSTANCE `
+              -BucketName $env:GCS_BUCKET `
+              -ObjectName $env:GCS_OBJECT `
+              -ExpectedHostName $env:PRIMARY_HOST `
+              -KeyFile $keyFileArg
+          }
+          finally {
+            if ($tempKeyFile -and (Test-Path -LiteralPath $tempKeyFile)) {
+              Remove-Item -LiteralPath $tempKeyFile -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+  restore-secondary:
+    needs: [resolve-runners, backup-primary]
+    if: >-
+      always()
+      && needs.resolve-runners.result == 'success'
+      && needs.resolve-runners.outputs.mode != 'backup-only'
+      && needs.resolve-runners.outputs.secondary_runner != ''
+      && (needs.resolve-runners.outputs.mode == 'restore-only' || needs.backup-primary.result == 'success')
+    runs-on: [self-hosted, "${{ needs.resolve-runners.outputs.secondary_runner }}"]
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0'
+
+      - name: Restore PTJournal database from Google Cloud Storage
+        shell: powershell
+        env:
+          GCS_READER_KEY_JSON: ${{ secrets.GCS_BACKUP_READER_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tempKeyFile = $null
+          try {
+            $keyFileArg = ''
+            if (-not [string]::IsNullOrWhiteSpace($env:GCS_READER_KEY_JSON)) {
+              $tempKeyFile = Join-Path $env:RUNNER_TEMP "gcs-reader-key-$([guid]::NewGuid().ToString('N')).json"
+              [System.IO.File]::WriteAllText($tempKeyFile, $env:GCS_READER_KEY_JSON, [System.Text.UTF8Encoding]::new($false))
+              $keyFileArg = $tempKeyFile
+            }
+
+            & .\deployment\Restore-DatabaseFromGcs.ps1 `
+              -DatabaseName $env:DATABASE_NAME `
+              -SqlInstance $env:SQL_INSTANCE `
+              -BucketName $env:GCS_BUCKET `
+              -ObjectName $env:GCS_OBJECT `
+              -ForbiddenHostName $env:PRIMARY_HOST `
+              -ExpectedHostName $env:SECONDARY_HOST `
+              -KeyFile $keyFileArg
+          }
+          finally {
+            if ($tempKeyFile -and (Test-Path -LiteralPath $tempKeyFile)) {
+              Remove-Item -LiteralPath $tempKeyFile -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+  secondary-runner-check:
+    needs: [resolve-runners, backup-primary]
+    if: >-
+      always()
+      && needs.resolve-runners.result == 'success'
+      && needs.resolve-runners.outputs.mode == 'both'
+      && needs.resolve-runners.outputs.secondary_runner == ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail when secondary runner was offline
+        run: |
+          echo "::error::Cloud backup from '${PRIMARY_HOST}' finished (result=${{ needs.backup-primary.result }}), but secondary runner '${SECONDARY_HOST}' was offline so daily restore did not run."
+          exit 1
