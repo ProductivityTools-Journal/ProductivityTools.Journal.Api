@@ -2,8 +2,8 @@ name: Backup and Sync Database
 
 on:
   schedule:
-    # Daily at 02:00 UTC (03:00 CET / 04:00 CEST)
-    - cron: '0 2 * * *'
+    # Daily at 02:17 UTC (03:17 CET / 04:17 CEST) — off the hour to avoid GitHub cron congestion
+    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -15,21 +15,34 @@ on:
           - both
           - backup-only
           - restore-only
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/backup-and-sync-db.yml'
 
 concurrency:
   group: ptjournal-db-backup-sync
   cancel-in-progress: false
 
 env:
-  PRIMARY_HOST: 2026-02-M900
-  SECONDARY_HOST: 2024-12-M710Q
-  GCS_BUCKET: pwujczyk-pt-db-backup
-  GCS_OBJECT: ptjournal.bak
+  PRIMARY_HOST: '2026-02-M900'
+  SECONDARY_HOST: '2024-12-M710Q'
+  GCS_BUCKET: 'pwujczyk-pt-db-backup'
+  GCS_OBJECT: 'ptjournal.bak'
   SQL_INSTANCE: '.\SQL2022'
-  DATABASE_NAME: PTJournal
+  DATABASE_NAME: 'PTJournal'
 
 jobs:
+  validate-on-push:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm workflow registration on push
+        run: echo "Backup and Sync Database workflow registered and validated (no backup/restore runs on push)."
+
   resolve-runners:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.resolve.outputs.mode }}
@@ -148,12 +161,7 @@ jobs:
 
   restore-secondary:
     needs: [resolve-runners, backup-primary]
-    if: >-
-      always()
-      && needs.resolve-runners.result == 'success'
-      && needs.resolve-runners.outputs.mode != 'backup-only'
-      && needs.resolve-runners.outputs.secondary_runner != ''
-      && (needs.resolve-runners.outputs.mode == 'restore-only' || needs.backup-primary.result == 'success')
+    if: always() && needs.resolve-runners.result == 'success' && needs.resolve-runners.outputs.mode != 'backup-only' && needs.resolve-runners.outputs.secondary_runner != '' && (needs.resolve-runners.outputs.mode == 'restore-only' || needs.backup-primary.result == 'success')
     runs-on: [self-hosted, "${{ needs.resolve-runners.outputs.secondary_runner }}"]
     timeout-minutes: 30
     steps:
@@ -197,11 +205,7 @@ jobs:
 
   secondary-runner-check:
     needs: [resolve-runners, backup-primary]
-    if: >-
-      always()
-      && needs.resolve-runners.result == 'success'
-      && needs.resolve-runners.outputs.mode == 'both'
-      && needs.resolve-runners.outputs.secondary_runner == ''
+    if: always() && needs.resolve-runners.result == 'success' && needs.resolve-runners.outputs.mode == 'both' && needs.resolve-runners.outputs.secondary_runner == ''
     runs-on: ubuntu-latest
     steps:
       - name: Fail when secondary runner was offline
