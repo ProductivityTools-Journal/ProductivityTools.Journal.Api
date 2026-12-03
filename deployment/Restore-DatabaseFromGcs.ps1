@@ -440,6 +440,46 @@ END;
 
 USE [$escapedDb];
 
+DECLARE @ownedSchema SYSNAME;
+DECLARE @ownedRole SYSNAME;
+DECLARE @transferSql NVARCHAR(MAX);
+
+-- Transfer ownership of any schemas owned by the old principal (e.g. db_owner) to [dbo] before dropping the user
+DECLARE schema_cursor CURSOR LOCAL FAST_FORWARD FOR
+    SELECT s.name
+    FROM sys.schemas s
+    INNER JOIN sys.database_principals dp ON s.principal_id = dp.principal_id
+    WHERE dp.name = N'$escapedLoginLiteral';
+
+OPEN schema_cursor;
+FETCH NEXT FROM schema_cursor INTO @ownedSchema;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    SET @transferSql = N'ALTER AUTHORIZATION ON SCHEMA::' + QUOTENAME(@ownedSchema) + N' TO [dbo];';
+    EXEC sp_executesql @transferSql;
+    FETCH NEXT FROM schema_cursor INTO @ownedSchema;
+END;
+CLOSE schema_cursor;
+DEALLOCATE schema_cursor;
+
+-- Transfer ownership of any custom roles owned by the old principal to [dbo]
+DECLARE role_cursor CURSOR LOCAL FAST_FORWARD FOR
+    SELECT r.name
+    FROM sys.database_principals r
+    INNER JOIN sys.database_principals o ON r.owning_principal_id = o.principal_id
+    WHERE r.type = 'R' AND r.is_fixed_role = 0 AND o.name = N'$escapedLoginLiteral';
+
+OPEN role_cursor;
+FETCH NEXT FROM role_cursor INTO @ownedRole;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    SET @transferSql = N'ALTER AUTHORIZATION ON ROLE::' + QUOTENAME(@ownedRole) + N' TO [dbo];';
+    EXEC sp_executesql @transferSql;
+    FETCH NEXT FROM role_cursor INTO @ownedRole;
+END;
+CLOSE role_cursor;
+DEALLOCATE role_cursor;
+
 IF EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'$escapedLoginLiteral')
 BEGIN
     DROP USER [$escapedLogin];
