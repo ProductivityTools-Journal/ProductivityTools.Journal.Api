@@ -300,6 +300,43 @@ namespace ProductivityTools.Meetings.WebApi.Tests
         }
 
         [TestMethod]
+        public void UpdatePage_And_SavePage_PreserveExistingPublicHash_WhenClientSendsNullOrDifferentHash()
+        {
+            var fakeQueries = new FakeMeetingQueries();
+            var fakeCommands = new FakeJournalCommands(fakeQueries.Pages);
+            var fakeTreeQueries = new FakeTreeQueries(ownedJournalIds: new[] { 2 });
+            var pageService = new PageService(fakeQueries, fakeCommands, null!, fakeTreeQueries, Mapper);
+
+            // Generate public hash once
+            var generatedHash = pageService.GetPublicHash("owner@example.com", 10);
+            Assert.IsFalse(string.IsNullOrEmpty(generatedHash));
+
+            // Client updates page with PublicHash = null (e.g. autosave before refreshing page list)
+            pageService.UpdatePage("owner@example.com", new CoreObjects.Page
+            {
+                PageId = 10,
+                JournalId = 2,
+                Subject = "Edited After Copy Link",
+                PublicHash = null
+            });
+
+            Assert.AreEqual(generatedHash, fakeQueries.GetPageById(10).PublicHash);
+            Assert.AreEqual(generatedHash, pageService.GetPublicHash("owner@example.com", 10));
+
+            // Client updates via SavePage with a different/null PublicHash
+            var saved = pageService.SavePage("owner@example.com", new CoreObjects.Page
+            {
+                PageId = 10,
+                JournalId = 2,
+                Subject = "Saved Existing Page",
+                PublicHash = "client-spoofed-hash"
+            });
+
+            Assert.AreEqual(generatedHash, saved.PublicHash);
+            Assert.AreEqual(generatedHash, fakeQueries.GetPageById(10).PublicHash);
+        }
+
+        [TestMethod]
         public void UpdatePage_ThrowsUnauthorized_WhenCallerSuppliesOwnedJournalIdForUnownedExistingPage()
         {
             var fakeQueries = new FakeMeetingQueries();

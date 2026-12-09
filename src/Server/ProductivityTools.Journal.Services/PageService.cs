@@ -91,6 +91,7 @@ namespace ProductivityTools.Meetings.Services
                 throw new ArgumentException("Valid JournalId is required.", nameof(page));
             }
 
+            Database.Objects.Page existingPage = null;
             int[] journalIdsToVerify;
             if (page.PageId.HasValue)
             {
@@ -99,7 +100,7 @@ namespace ProductivityTools.Meetings.Services
                     throw new ArgumentException("Valid PageId is required when updating an existing page.", nameof(page));
                 }
 
-                var existingPage = this.MeetingQueries.GetPageById(page.PageId.Value);
+                existingPage = this.MeetingQueries.GetPageById(page.PageId.Value);
                 if (existingPage == null || existingPage.Deleted)
                 {
                     throw new KeyNotFoundException($"Page {page.PageId.Value} not found.");
@@ -125,6 +126,10 @@ namespace ProductivityTools.Meetings.Services
             }
 
             var dbPage = this.Mapper.Map<Database.Objects.Page>(page);
+            if (existingPage != null)
+            {
+                dbPage.PublicHash = existingPage.PublicHash;
+            }
             var savedPage = this.MeetingCommand.Save(dbPage);
             return this.Mapper.Map<CoreObjects.Page>(savedPage);
         }
@@ -167,6 +172,7 @@ namespace ProductivityTools.Meetings.Services
             }
 
             var dbPage = this.Mapper.Map<Database.Objects.Page>(page);
+            dbPage.PublicHash = existingPage.PublicHash;
             this.MeetingCommand.Update(dbPage);
         }
 
