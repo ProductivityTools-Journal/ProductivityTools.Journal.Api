@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using ModelContextProtocol.Server;
+using ProductivityTools.Journal.WebApi.OAuth;
 using ProductivityTools.Meetings.CoreObjects;
 using ProductivityTools.Meetings.Services;
 using ProducvitityTools.Meetings.Queries;
@@ -50,6 +51,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
         public string GetTree(
             [Description("Whether to include archived folders (default: false).")] bool includeArchived = false)
         {
+            _userContext.EnsureScope(OAuthConstants.ScopeRead);
             var tree = _treeService.GetTree(_userContext.GetUserEmail(), includeArchived);
             return JsonSerializer.Serialize(tree, JsonOptions);
         }
@@ -63,6 +65,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
             [Description("Maximum number of results to return, 1-100 (default: 20).")] int take = 20,
             [Description("Whether to search inside archived folders (default: false).")] bool includeArchived = false)
         {
+            _userContext.EnsureScope(OAuthConstants.ScopeRead);
             if (string.IsNullOrWhiteSpace(query))
             {
                 throw new ArgumentException("Search query cannot be empty.", nameof(query));
@@ -93,6 +96,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
                 throw new ArgumentException("Valid journalId is required.", nameof(journalId));
             }
 
+            _userContext.EnsureScope(OAuthConstants.ScopeRead);
             var email = _userContext.GetUserEmail();
             var clampedLimit = Math.Clamp(limit <= 0 ? 25 : limit, 1, 100);
             var pages = _pageService.GetPages(email, journalId, drillDown, fullSync: false)
@@ -148,6 +152,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
                 throw new ArgumentException("Valid pageId is required.", nameof(pageId));
             }
 
+            _userContext.EnsureScope(OAuthConstants.ScopeRead);
             var email = _userContext.GetUserEmail();
             var dbPage = _meetingQueries.GetPage(email, pageId);
             if (dbPage == null || dbPage.Deleted)
@@ -190,6 +195,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
                 throw new ArgumentException("Valid journalId is required.", nameof(journalId));
             }
 
+            _userContext.EnsureScope(OAuthConstants.ScopeWrite);
             var email = _userContext.GetUserEmail();
             var (slateJson, plainText, resolvedTitle) = SlateMarkdownConverter.FromMarkdown(title, markdown);
 
@@ -233,6 +239,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
                 throw new ArgumentException("Markdown content to append cannot be empty.", nameof(markdown));
             }
 
+            _userContext.EnsureScope(OAuthConstants.ScopeWrite);
             var email = _userContext.GetUserEmail();
             var existing = _meetingQueries.GetPage(email, pageId);
             if (existing == null || existing.Deleted)
@@ -282,6 +289,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
                 throw new ArgumentException("Valid pageId is required.", nameof(pageId));
             }
 
+            _userContext.EnsureScope(OAuthConstants.ScopeWrite);
             var email = _userContext.GetUserEmail();
             var existing = _meetingQueries.GetPage(email, pageId);
             if (existing == null || existing.Deleted)
@@ -330,6 +338,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
                 throw new ArgumentException("Valid pageId is required.", nameof(pageId));
             }
 
+            _userContext.EnsureScope(OAuthConstants.ScopeWrite);
             var email = _userContext.GetUserEmail();
             var hash = _pageService.GetPublicHash(email, pageId);
             return JsonSerializer.Serialize(new
@@ -355,6 +364,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
                 throw new ArgumentException("Folder name cannot be empty.", nameof(name));
             }
 
+            _userContext.EnsureScope(OAuthConstants.ScopeWrite);
             var newJournalId = _treeService.AddTreeNode(_userContext.GetUserEmail(), parentId, name.Trim());
             return JsonSerializer.Serialize(new
             {

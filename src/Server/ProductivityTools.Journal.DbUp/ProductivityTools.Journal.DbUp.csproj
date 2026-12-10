@@ -24,6 +24,7 @@
     <None Remove="Scripts\013.Archived.sql" />
     <None Remove="Scripts\014.PerformanceIndexes.sql" />
     <None Remove="Scripts\015.GetTaskInbox.sql" />
+    <None Remove="Scripts\016.McpOAuth.sql" />
     <None Remove="Scripts\101.DataMigrationUserJournal.sql" />
     <None Remove="Scripts\102.DataMigrationPages.sql" />
     <None Remove="Scripts\103.DataMigrationOwnership.sql" />
@@ -49,6 +50,7 @@
     <EmbeddedResource Include="Scripts\013.Archived.sql" />
     <EmbeddedResource Include="Scripts\014.PerformanceIndexes.sql" />
     <EmbeddedResource Include="Scripts\015.GetTaskInbox.sql" />
+    <EmbeddedResource Include="Scripts\016.McpOAuth.sql" />
     <EmbeddedResource Include="Scripts\203.ListMigration-Function.sql" />
     <EmbeddedResource Include="Scripts\204.DataMigrationSlate2PlateConvertPlate.sql" />
     <EmbeddedResource Include="Scripts\202.DataMigrationSlate2Plate.sql" />

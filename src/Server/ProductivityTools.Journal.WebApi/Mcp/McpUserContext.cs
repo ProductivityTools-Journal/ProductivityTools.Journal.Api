@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 
@@ -9,6 +10,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
     public interface IMcpUserContext
     {
         string GetUserEmail();
+        void EnsureScope(string requiredScope);
     }
 
     public class HttpContextMcpUserContext : IMcpUserContext
@@ -40,7 +42,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
                 }
             }
 
-            bool allowAnonymous = _configuration.GetValue<bool>("Mcp:AllowAnonymous", true);
+            bool allowAnonymous = _configuration.GetValue<bool>("Mcp:AllowAnonymous", false);
             if (allowAnonymous)
             {
                 var defaultEmail = _configuration["Mcp:DefaultUserEmail"];
@@ -51,6 +53,41 @@ namespace ProductivityTools.Journal.WebApi.Mcp
             }
 
             throw new UnauthorizedAccessException("Authenticated user email is required to call PTJournal MCP tools.");
+        }
+
+        public void EnsureScope(string requiredScope)
+        {
+            if (string.IsNullOrWhiteSpace(requiredScope))
+            {
+                return;
+            }
+
+            var user = _httpContextAccessor.HttpContext?.User;
+            if (user?.Identity?.IsAuthenticated == true)
+            {
+                var scopes = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var claim in user.Claims.Where(c => c.Type == "scope" || c.Type == "scp"))
+                {
+                    foreach (var token in claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        scopes.Add(token);
+                    }
+                }
+
+                if (scopes.Contains(requiredScope))
+                {
+                    return;
+                }
+
+                throw new UnauthorizedAccessException($"Missing required OAuth scope '{requiredScope}'.");
+            }
+
+            if (_configuration.GetValue<bool>("Mcp:AllowAnonymous", false))
+            {
+                return;
+            }
+
+            throw new UnauthorizedAccessException($"Authentication with scope '{requiredScope}' is required.");
         }
     }
 }

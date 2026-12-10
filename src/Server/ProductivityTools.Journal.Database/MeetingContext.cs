@@ -23,6 +23,10 @@ namespace ProductivityTools.Meetings.Database
         public DbSet<Objects.Journal> Journal { get; set; }
         public DbSet<JournalOwner> JournalOwner { get; set; }
         public DbSet<PageTaskLink> PageTaskLinks { get; set; }
+        public DbSet<OAuthSigningKey> OAuthSigningKeys { get; set; }
+        public DbSet<OAuthClient> OAuthClients { get; set; }
+        public DbSet<OAuthAuthorizationCode> OAuthAuthorizationCodes { get; set; }
+        public DbSet<OAuthRefreshToken> OAuthRefreshTokens { get; set; }
 
 
         private static readonly ILoggerFactory DbLoggerFactory = LoggerFactory.Create(builder =>
@@ -66,6 +70,22 @@ namespace ProductivityTools.Meetings.Database
                 .IsUnique();
             modelBuilder.Entity<PageTaskLink>()
                 .HasIndex(x => x.PageId);
+
+            modelBuilder.Entity<OAuthSigningKey>()
+                .ToTable("OAuthSigningKey", "j")
+                .HasKey(x => x.KeyId);
+
+            modelBuilder.Entity<OAuthClient>()
+                .ToTable("OAuthClient", "j")
+                .HasKey(x => x.ClientId);
+
+            modelBuilder.Entity<OAuthAuthorizationCode>()
+                .ToTable("OAuthAuthorizationCode", "j")
+                .HasKey(x => x.CodeHash);
+
+            modelBuilder.Entity<OAuthRefreshToken>()
+                .ToTable("OAuthRefreshToken", "j")
+                .HasKey(x => x.TokenHash);
 
             base.OnModelCreating(modelBuilder);
         }

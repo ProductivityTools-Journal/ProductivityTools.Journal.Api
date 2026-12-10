@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.HttpsPolicy;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -22,6 +23,7 @@ using Microsoft.IdentityModel.Logging;
 using Microsoft.IdentityModel.Tokens;
 using ModelContextProtocol.Protocol;
 using ProductivityTools.Journal.WebApi.Mcp;
+using ProductivityTools.Journal.WebApi.OAuth;
 using ProductivityTools.Journal.WebApi.Services;
 using ProductivityTools.Meetings.Services;
 using ProductivityTools.Meetings.WebApi.Controllers;
@@ -68,20 +70,30 @@ namespace ProductivityTools.Meetings.WebApi
                 client.Timeout = TimeSpan.FromSeconds(10);
             });
 
+            services.AddHttpClient(McpClientResolver.HttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(5);
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("PTJournal-McpOAuth/1.0");
+            });
+
+            services.AddScoped<IOAuthStore, EfOAuthStore>();
+            services.AddSingleton<IOAuthSigningKeyProvider, OAuthSigningKeyProvider>();
+            services.AddScoped<IMcpClientResolver, McpClientResolver>();
+            services.AddScoped<McpOAuthService>();
+
             services.AddAutoMapper(AppDomain.CurrentDomain.GetAssemblies());
             if (FirebaseApp.DefaultInstance == null)
             {
                 FirebaseApp.Create();
             }
 
-            // string domain = $"https://demo.identityserver.io/api/";
             services.AddAuthentication(options =>
             {
                 options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
                 options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
-            }).AddJwtBearer(options =>
+            })
+            .AddJwtBearer(options =>
             {
-                //options.Authority = "https://identityserver.productivitytools.tech:8010";
                 options.Authority = "https://securetoken.google.com/ptprojectsweb";
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
@@ -91,9 +103,68 @@ namespace ProductivityTools.Meetings.WebApi
                     ValidAudience = "ptprojectsweb",
                     ValidateLifetime = true
                 };
-            });
+            })
+            .AddJwtBearer(OAuthConstants.McpAuthenticationScheme, _ => { });
 
-            services.AddAuthorization();
+            services.AddOptions<JwtBearerOptions>(OAuthConstants.McpAuthenticationScheme)
+                .Configure<IOAuthSigningKeyProvider, IConfiguration>((options, keyProvider, config) =>
+                {
+                    var configuredIssuer = config["OAuth:Issuer"]?.TrimEnd('/');
+                    var configuredResource = config["OAuth:Resource"]?.TrimEnd('/');
+                    var validIssuers = string.IsNullOrWhiteSpace(configuredIssuer)
+                        ? new[] { "https://journal-api.productivitytools.top" }
+                        : new[] { configuredIssuer };
+                    var validAudiences = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(configuredResource))
+                    {
+                        validAudiences.Add(configuredResource);
+                    }
+                    if (!string.IsNullOrWhiteSpace(configuredIssuer))
+                    {
+                        validAudiences.Add(configuredIssuer);
+                        if (string.IsNullOrWhiteSpace(configuredResource))
+                        {
+                            validAudiences.Add($"{configuredIssuer}/mcp");
+                        }
+                    }
+
+                    options.MapInboundClaims = false;
+                    options.TokenValidationParameters = new TokenValidationParameters
+                    {
+                        ValidateIssuer = true,
+                        ValidIssuers = validIssuers,
+                        ValidateAudience = validAudiences.Count > 0,
+                        ValidAudiences = validAudiences,
+                        ValidateIssuerSigningKey = true,
+                        IssuerSigningKeyResolver = (token, securityToken, kid, parameters) => keyProvider.GetValidationKeys(),
+                        ValidateLifetime = true,
+                        ClockSkew = TimeSpan.FromSeconds(30)
+                    };
+                    options.Events = new JwtBearerEvents
+                    {
+                        OnChallenge = context =>
+                        {
+                            context.HandleResponse();
+                            var req = context.Request;
+                            var origin = $"{req.Scheme}://{req.Host}";
+                            var issuer = string.IsNullOrWhiteSpace(configuredIssuer) ? origin : configuredIssuer;
+                            var metadataUrl = $"{issuer}/.well-known/oauth-protected-resource";
+                            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                            context.Response.Headers["WWW-Authenticate"] =
+                                $"Bearer resource_metadata=\"{metadataUrl}\", scope=\"{OAuthConstants.DefaultScope}\"";
+                            return Task.CompletedTask;
+                        }
+                    };
+                });
+
+            services.AddAuthorization(options =>
+            {
+                options.AddPolicy(OAuthConstants.McpAuthorizationPolicy, policy =>
+                {
+                    policy.AddAuthenticationSchemes(OAuthConstants.McpAuthenticationScheme);
+                    policy.RequireAuthenticatedUser();
+                });
+            });
 
             services.AddScoped<IMcpUserContext, HttpContextMcpUserContext>();
             services.AddMcpServer(options =>
@@ -123,12 +194,29 @@ namespace ProductivityTools.Meetings.WebApi
                          "https://pt-service-status-93484780890.us-central1.run.app",
         "https://service-status.productivitytools.top").AllowAnyMethod().AllowAnyHeader();
                 });
+
+                options.AddPolicy("McpPublicCors", builder =>
+                {
+                    builder
+                        .AllowAnyOrigin()
+                        .AllowAnyMethod()
+                        .AllowAnyHeader()
+                        .WithExposedHeaders("WWW-Authenticate", "Mcp-Session-Id");
+                });
             });
         }
           
         // This method gets called by the runtime. Use this method to configure the HTTP request  pipeline.
         public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
         {
+            var forwardedHeadersOptions = new ForwardedHeadersOptions
+            {
+                ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost
+            };
+            forwardedHeadersOptions.KnownNetworks.Clear();
+            forwardedHeadersOptions.KnownProxies.Clear();
+            app.UseForwardedHeaders(forwardedHeadersOptions);
+
             if (env.IsDevelopment())
             {
                 app.UseDeveloperExceptionPage();
@@ -140,10 +228,16 @@ namespace ProductivityTools.Meetings.WebApi
             app.UseAuthentication();
             app.UseAuthorization();
 
+            var allowAnonymousMcp = Configuration.GetValue<bool>("Mcp:AllowAnonymous", false);
+
             app.UseEndpoints(endpoints =>
             {
                 endpoints.MapControllers();
-                endpoints.MapMcp("/mcp");
+                var mcpEndpoint = endpoints.MapMcp("/mcp").RequireCors("McpPublicCors");
+                if (!allowAnonymousMcp)
+                {
+                    mcpEndpoint.RequireAuthorization(OAuthConstants.McpAuthorizationPolicy);
+                }
             });
         }
     }
