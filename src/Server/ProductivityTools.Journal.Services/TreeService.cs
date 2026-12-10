@@ -144,9 +144,17 @@ namespace ProductivityTools.Meetings.Services
 
         public int AddTreeNode(string email, int parentId, string name)
         {
-            var result = this.TreeCommands.AddTreeNode(parentId, name);
             var root = this.TreeQueries.GetRoot();
-            if (parentId == root.JournalId)
+            if (root == null || parentId != root.JournalId)
+            {
+                if (!this.TreeQueries.ValidateOnershipCall(email, new[] { parentId }))
+                {
+                    throw new UnauthorizedAccessException($"Access denied to parent folder {parentId}.");
+                }
+            }
+
+            var result = this.TreeCommands.AddTreeNode(parentId, name);
+            if (root != null && parentId == root.JournalId)
             {
                 int userId = -1;
                 if (email == "pwujczyk@google.com")

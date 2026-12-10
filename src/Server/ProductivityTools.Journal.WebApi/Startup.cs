@@ -20,6 +20,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Logging;
 using Microsoft.IdentityModel.Tokens;
+using ModelContextProtocol.Protocol;
+using ProductivityTools.Journal.WebApi.Mcp;
 using ProductivityTools.Journal.WebApi.Services;
 using ProductivityTools.Meetings.Services;
 using ProductivityTools.Meetings.WebApi.Controllers;
@@ -67,7 +69,10 @@ namespace ProductivityTools.Meetings.WebApi
             });
 
             services.AddAutoMapper(AppDomain.CurrentDomain.GetAssemblies());
-            FirebaseApp.Create();
+            if (FirebaseApp.DefaultInstance == null)
+            {
+                FirebaseApp.Create();
+            }
 
             // string domain = $"https://demo.identityserver.io/api/";
             services.AddAuthentication(options =>
@@ -87,9 +92,23 @@ namespace ProductivityTools.Meetings.WebApi
                     ValidateLifetime = true
                 };
             });
-           // services.AddDefaultIdentity<IdentityUser>();
 
-            services.AddMvc(opt=>opt.EnableEndpointRouting=false);//pw:maybe delete after auth will work
+            services.AddAuthorization();
+
+            services.AddScoped<IMcpUserContext, HttpContextMcpUserContext>();
+            services.AddMcpServer(options =>
+            {
+                options.ServerInfo = new Implementation
+                {
+                    Name = "PTJournal",
+                    Version = "1.0.0"
+                };
+            })
+            .WithHttpTransport(options =>
+            {
+                options.Stateless = true;
+            })
+            .WithToolsFromAssembly();
 
             services.AddCors(options =>
             {
@@ -114,21 +133,18 @@ namespace ProductivityTools.Meetings.WebApi
             {
                 app.UseDeveloperExceptionPage();
             }
-            app.UseCors(MyAllowSpecificOrigins);
             app.UseHttpsRedirection();
-          
+
             app.UseRouting();
+            app.UseCors(MyAllowSpecificOrigins);
             app.UseAuthentication();
-            app.UseMvc();//maybe to delete aftera auth will work
+            app.UseAuthorization();
 
-            // app.UseCors(builder => builder.WithOrigins("http://localhost:3000/").AllowAnyHeader().AllowAnyMethod().AllowCredentials());
-           
-            
-
-            //app.UseEndpoints(endpoints =>
-            //{
-            //    endpoints.MapControllers();
-            //});
+            app.UseEndpoints(endpoints =>
+            {
+                endpoints.MapControllers();
+                endpoints.MapMcp("/mcp");
+            });
         }
     }
 }
