@@ -103,6 +103,110 @@ namespace ProductivityTools.Meetings.WebApi.Tests
         }
 
         [TestMethod]
+        public void SlateMarkdownConverter_NestedLists_ParsesMultiLevelAndMixedLists_AndRoundTrips()
+        {
+            var markdown = """
+                - level 1
+                   - level 2a
+                      - level 3
+                   - level 2b
+                - level 1b
+                	- tab nested
+
+                1. Krok pierwszy
+                   - Podpunkt A
+                   - Podpunkt B
+                2. Krok drugi
+                   1. Podkrok 2.1
+                """;
+
+            var (slateJson, plainText, resolvedTitle) = SlateMarkdownConverter.FromMarkdown("Lista zagnieżdżona", markdown);
+            Assert.AreEqual("Lista zagnieżdżona", resolvedTitle);
+            Assert.IsTrue(plainText.Contains("level 1"));
+            Assert.IsTrue(plainText.Contains("level 2a"));
+            Assert.IsTrue(plainText.Contains("level 3"));
+            Assert.IsTrue(plainText.Contains("Podkrok 2.1"));
+
+            using (var doc = JsonDocument.Parse(slateJson))
+            {
+                var root = doc.RootElement;
+                // [0] = title, [1] = ul, [2] = ol
+                Assert.AreEqual(3, root.GetArrayLength());
+                Assert.AreEqual("title", root[0].GetProperty("type").GetString());
+
+                // Verify Plate structure: ul -> li -> [lic, ul -> li -> [lic, ul -> li -> [lic]]]
+                var ul = root[1];
+                Assert.AreEqual("ul", ul.GetProperty("type").GetString());
+                var topItems = ul.GetProperty("children");
+                Assert.AreEqual(2, topItems.GetArrayLength());
+
+                var firstLi = topItems[0];
+                Assert.AreEqual("li", firstLi.GetProperty("type").GetString());
+                Assert.AreEqual("lic", firstLi.GetProperty("children")[0].GetProperty("type").GetString());
+                Assert.AreEqual("level 1", firstLi.GetProperty("children")[0].GetProperty("children")[0].GetProperty("text").GetString());
+
+                var level2Ul = firstLi.GetProperty("children")[1];
+                Assert.AreEqual("ul", level2Ul.GetProperty("type").GetString());
+                Assert.AreEqual(2, level2Ul.GetProperty("children").GetArrayLength());
+
+                var level2aLi = level2Ul.GetProperty("children")[0];
+                Assert.AreEqual("level 2a", level2aLi.GetProperty("children")[0].GetProperty("children")[0].GetProperty("text").GetString());
+
+                var level3Ul = level2aLi.GetProperty("children")[1];
+                Assert.AreEqual("ul", level3Ul.GetProperty("type").GetString());
+                Assert.AreEqual("level 3", level3Ul.GetProperty("children")[0].GetProperty("children")[0].GetProperty("children")[0].GetProperty("text").GetString());
+
+                var level2bLi = level2Ul.GetProperty("children")[1];
+                Assert.AreEqual("level 2b", level2bLi.GetProperty("children")[0].GetProperty("children")[0].GetProperty("text").GetString());
+
+                var secondLi = topItems[1];
+                Assert.AreEqual("level 1b", secondLi.GetProperty("children")[0].GetProperty("children")[0].GetProperty("text").GetString());
+                var tabSubUl = secondLi.GetProperty("children")[1];
+                Assert.AreEqual("ul", tabSubUl.GetProperty("type").GetString());
+                Assert.AreEqual("tab nested", tabSubUl.GetProperty("children")[0].GetProperty("children")[0].GetProperty("children")[0].GetProperty("text").GetString());
+
+                // Verify mixed ol -> li -> [lic, ul] and ol -> li -> [lic, ol]
+                var ol = root[2];
+                Assert.AreEqual("ol", ol.GetProperty("type").GetString());
+                Assert.AreEqual(2, ol.GetProperty("children").GetArrayLength());
+
+                var step1NestedUl = ol.GetProperty("children")[0].GetProperty("children")[1];
+                Assert.AreEqual("ul", step1NestedUl.GetProperty("type").GetString());
+                Assert.AreEqual(2, step1NestedUl.GetProperty("children").GetArrayLength());
+
+                var step2NestedOl = ol.GetProperty("children")[1].GetProperty("children")[1];
+                Assert.AreEqual("ol", step2NestedOl.GetProperty("type").GetString());
+                Assert.AreEqual("Podkrok 2.1", step2NestedOl.GetProperty("children")[0].GetProperty("children")[0].GetProperty("children")[0].GetProperty("text").GetString());
+            }
+
+            // Round-trip back to Markdown preserves nesting levels
+            var renderedMd = SlateMarkdownConverter.ToMarkdown(slateJson);
+            var expectedLines = new[]
+            {
+                "# Lista zagnieżdżona",
+                "- level 1",
+                "  - level 2a",
+                "    - level 3",
+                "  - level 2b",
+                "- level 1b",
+                "  - tab nested",
+                "1. Krok pierwszy",
+                "  - Podpunkt A",
+                "  - Podpunkt B",
+                "2. Krok drugi",
+                "  1. Podkrok 2.1"
+            };
+            foreach (var expected in expectedLines)
+            {
+                Assert.IsTrue(renderedMd.Contains(expected), $"Expected Markdown to contain '{expected}', got:\n{renderedMd}");
+            }
+
+            // Second round-trip is identical
+            var (roundTrippedSlate, _, _) = SlateMarkdownConverter.FromMarkdown(null, renderedMd);
+            Assert.AreEqual(renderedMd, SlateMarkdownConverter.ToMarkdown(roundTrippedSlate));
+        }
+
+        [TestMethod]
         public void HttpContextMcpUserContext_ResolvesAuthenticatedEmail_AndAnonymousFallback()
         {
             var configAllow = new ConfigurationBuilder()

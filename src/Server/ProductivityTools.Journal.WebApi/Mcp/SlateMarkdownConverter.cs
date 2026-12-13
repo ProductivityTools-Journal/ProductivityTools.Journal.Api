@@ -20,8 +20,8 @@ namespace ProductivityTools.Journal.WebApi.Mcp
         };
 
         private static readonly Regex HeadingRegex = new Regex(@"^(#{1,6})\s+(.*)$", RegexOptions.Compiled);
-        private static readonly Regex UnorderedListRegex = new Regex(@"^\s*[-*+]\s+(.*)$", RegexOptions.Compiled);
-        private static readonly Regex OrderedListRegex = new Regex(@"^\s*\d+\.\s+(.*)$", RegexOptions.Compiled);
+        private static readonly Regex UnorderedListRegex = new Regex(@"^([ \t]*)[-*+]\s+(.*)$", RegexOptions.Compiled);
+        private static readonly Regex OrderedListRegex = new Regex(@"^([ \t]*)\d+\.\s+(.*)$", RegexOptions.Compiled);
         private static readonly Regex BlockquoteRegex = new Regex(@"^>\s?(.*)$", RegexOptions.Compiled);
         private static readonly Regex InlineTokenRegex = new Regex(
             @"`([^`]+)`|\[([^\]]+)\]\((https?://[^\s)]+)\)|\*\*([^*]+)\*\*|~~([^~]+)~~|\*([^*]+)\*",
@@ -386,41 +386,11 @@ namespace ProductivityTools.Journal.WebApi.Mcp
                     continue;
                 }
 
-                // Unordered list
-                if (UnorderedListRegex.IsMatch(line))
+                // Unordered or ordered list (including multi-level nested lists and mixed ul/ol nesting)
+                if (TryMatchListLine(line, out _, out _, out _))
                 {
-                    var items = new JsonArray();
-                    while (i < lines.Length)
-                    {
-                        var m = UnorderedListRegex.Match(lines[i]);
-                        if (!m.Success)
-                        {
-                            break;
-                        }
-                        var lic = CreateElement("lic", ParseInlineMarkdown(m.Groups[1].Value));
-                        items.Add(CreateElement("li", new JsonArray { lic }));
-                        i++;
-                    }
-                    blocks.Add(CreateElement("ul", items));
-                    continue;
-                }
-
-                // Ordered list
-                if (OrderedListRegex.IsMatch(line))
-                {
-                    var items = new JsonArray();
-                    while (i < lines.Length)
-                    {
-                        var m = OrderedListRegex.Match(lines[i]);
-                        if (!m.Success)
-                        {
-                            break;
-                        }
-                        var lic = CreateElement("lic", ParseInlineMarkdown(m.Groups[1].Value));
-                        items.Add(CreateElement("li", new JsonArray { lic }));
-                        i++;
-                    }
-                    blocks.Add(CreateElement("ol", items));
+                    var listBlocks = ParseListBlocks(lines, ref i);
+                    blocks.AddRange(listBlocks);
                     continue;
                 }
 
@@ -448,6 +418,170 @@ namespace ProductivityTools.Journal.WebApi.Mcp
             }
 
             return blocks;
+        }
+
+        private sealed class ListLevel
+        {
+            public ListLevel(int indent, string listType, JsonObject listNode, JsonArray items, JsonObject lastItem)
+            {
+                Indent = indent;
+                ListType = listType;
+                ListNode = listNode;
+                Items = items;
+                LastItem = lastItem;
+            }
+
+            public int Indent { get; }
+            public string ListType { get; }
+            public JsonObject ListNode { get; }
+            public JsonArray Items { get; }
+            public JsonObject LastItem { get; set; }
+        }
+
+        private static int ComputeIndentWidth(string rawIndent)
+        {
+            int width = 0;
+            foreach (char c in rawIndent)
+            {
+                width += c == '\t' ? 4 : 1;
+            }
+            return width;
+        }
+
+        private static bool TryMatchListLine(string line, out int indent, out string listType, out string content)
+        {
+            var unorderedMatch = UnorderedListRegex.Match(line);
+            if (unorderedMatch.Success)
+            {
+                indent = ComputeIndentWidth(unorderedMatch.Groups[1].Value);
+                listType = "ul";
+                content = unorderedMatch.Groups[2].Value;
+                return true;
+            }
+
+            var orderedMatch = OrderedListRegex.Match(line);
+            if (orderedMatch.Success)
+            {
+                indent = ComputeIndentWidth(orderedMatch.Groups[1].Value);
+                listType = "ol";
+                content = orderedMatch.Groups[2].Value;
+                return true;
+            }
+
+            indent = 0;
+            listType = null;
+            content = null;
+            return false;
+        }
+
+        private static List<JsonObject> ParseListBlocks(string[] lines, ref int index)
+        {
+            var resultBlocks = new List<JsonObject>();
+            var stack = new List<ListLevel>();
+
+            while (index < lines.Length)
+            {
+                if (string.IsNullOrWhiteSpace(lines[index]))
+                {
+                    // Allow blank lines inside a list only when followed by a nested item deeper than the root level
+                    if (stack.Count > 0)
+                    {
+                        int lookahead = index + 1;
+                        while (lookahead < lines.Length && string.IsNullOrWhiteSpace(lines[lookahead]))
+                        {
+                            lookahead++;
+                        }
+                        if (lookahead < lines.Length &&
+                            TryMatchListLine(lines[lookahead], out int nextIndent, out _, out _) &&
+                            nextIndent > stack[0].Indent)
+                        {
+                            index = lookahead;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+
+                if (!TryMatchListLine(lines[index], out int indent, out string listType, out string itemText))
+                {
+                    break;
+                }
+
+                var lic = CreateElement("lic", ParseInlineMarkdown(itemText));
+                var li = CreateElement("li", new JsonArray { lic });
+
+                if (stack.Count == 0)
+                {
+                    var items = new JsonArray { li };
+                    var rootList = CreateElement(listType, items);
+                    resultBlocks.Add(rootList);
+                    stack.Add(new ListLevel(indent, listType, rootList, items, li));
+                    index++;
+                    continue;
+                }
+
+                while (stack.Count > 1 && stack[stack.Count - 1].Indent > indent)
+                {
+                    stack.RemoveAt(stack.Count - 1);
+                }
+
+                var top = stack[stack.Count - 1];
+
+                if (indent > top.Indent)
+                {
+                    // Nest under top.LastItem (Plate structure: li -> [lic, ul/ol])
+                    var parentChildren = (JsonArray)top.LastItem["children"];
+                    JsonObject existingSublist = null;
+                    if (parentChildren.Count > 1 &&
+                        parentChildren[parentChildren.Count - 1] is JsonObject trailingChild &&
+                        string.Equals(trailingChild["type"]?.GetValue<string>(), listType, StringComparison.OrdinalIgnoreCase))
+                    {
+                        existingSublist = trailingChild;
+                    }
+
+                    if (existingSublist != null)
+                    {
+                        var subItems = (JsonArray)existingSublist["children"];
+                        subItems.Add(li);
+                        stack.Add(new ListLevel(indent, listType, existingSublist, subItems, li));
+                    }
+                    else
+                    {
+                        var subItems = new JsonArray { li };
+                        var sublist = CreateElement(listType, subItems);
+                        parentChildren.Add(sublist);
+                        stack.Add(new ListLevel(indent, listType, sublist, subItems, li));
+                    }
+                }
+                else if (string.Equals(top.ListType, listType, StringComparison.OrdinalIgnoreCase))
+                {
+                    top.Items.Add(li);
+                    top.LastItem = li;
+                }
+                else if (stack.Count == 1)
+                {
+                    // Switched list type (ul <-> ol) at top level: start a new sibling list block
+                    var items = new JsonArray { li };
+                    var newRootList = CreateElement(listType, items);
+                    resultBlocks.Add(newRootList);
+                    stack[0] = new ListLevel(indent, listType, newRootList, items, li);
+                }
+                else
+                {
+                    // Switched list type at a nested level: attach sibling sublist under parent li
+                    stack.RemoveAt(stack.Count - 1);
+                    var parent = stack[stack.Count - 1];
+                    var parentChildren = (JsonArray)parent.LastItem["children"];
+                    var subItems = new JsonArray { li };
+                    var sublist = CreateElement(listType, subItems);
+                    parentChildren.Add(sublist);
+                    stack.Add(new ListLevel(indent, listType, sublist, subItems, li));
+                }
+
+                index++;
+            }
+
+            return resultBlocks;
         }
 
         private static JsonArray ParseInlineMarkdown(string text)

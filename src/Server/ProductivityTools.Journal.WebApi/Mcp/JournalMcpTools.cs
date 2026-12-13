@@ -187,7 +187,7 @@ namespace ProductivityTools.Journal.WebApi.Mcp
         public string CreateNote(
             [Description("Target folder journalId from ptjournal_get_tree.")] int journalId,
             [Description("Note title (stored in the Slate title header and Subject).")] string title,
-            [Description("Note body in Markdown (headings, paragraphs, bullet/numbered lists, code blocks, quotes, bold/italic/code/links).")] string markdown = "",
+            [Description("Note body in Markdown (headings, paragraphs, single- and multi-level nested bullet/numbered lists, code blocks, quotes, bold/italic/code/links).")] string markdown = "",
             [Description("Whether to pin the note to the top of the folder (default: false).")] bool pinned = false)
         {
             if (journalId <= 0)
